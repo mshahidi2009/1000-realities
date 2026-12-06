@@ -1,3 +1,43 @@
 # 1000 Realities
 
-A new app. Work in progress.
+A scenario-modelling tool and philosophical game. Set the variables of a modern life
+or venture, and watch about 1,000 ten-year realities grow as a 3D tree you can drill into.
+
+## How it works
+
+- **Variables** (left panel), in four groups: Player Stats, The Engine, The Arena and
+  Chaos Multipliers. Every change regrows the tree.
+- **The tree**: Now → 6 months → 1 year → 2 years → 5 years → 10 years, with four branches
+  per step (1,024 ten-year realities). Each branch is an event (a price war, an AI
+  windfall, a moonshot that blows up…) weighted by your variables.
+- **Space**: X is time, Y is material upside (log scale), and Z is fulfilment or stress
+  load (toggle at the top).
+- **Colour** = archetype: Asymmetric Breakout, Steady Compounding, Quiet Freedom,
+  Weird Pivot, Stall / Drift, Burnout / Collapse.
+- **Branch thickness** = probability weight.
+- **Second-order traps**: delayed rules. For example, maxed execution speed on low
+  energy blooms early, then fractures about 18 months in.
+- **Drill-down**: click a node to select it and click again to drill in. Esc goes up a level.
+- **What-if fork**: pin any node, flip variables for that branch only, and watch
+  new sub-realities sprout (six branches per step below the fork).
+- **Reroll fate**: same variables, different luck.
+
+Everything is deterministic: the same variables, seed and forks always grow the same tree.
+Settings are saved in the browser (localStorage).
+
+## Code
+
+- `src/variables.js`: the variable definitions
+- `src/engine.js`: the simulation (events, drift, traps, archetypes)
+- `src/App.jsx`: the 3D view and panels (react-force-graph-3d + three.js bloom)
+
+## Run
+
+```
+npm install
+npm run dev     # http://localhost:5180
+```
+
+## Next
+
+War-game mode: several players or rivals moving in the same arena.
