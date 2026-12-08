@@ -16,8 +16,21 @@ import {
 import { GROUPS, defaultVars } from './variables.js'
 
 const STORAGE_KEY = '1000-realities:v1'
-const LEFT_W = 300
-const RIGHT_W = 330
+const LAYOUT_KEY = '1000-realities:layout:v1'
+// Panel widths: defaults and the range each edge can be dragged across.
+const LEFT = { def: 300, min: 220, max: 560 }
+const RIGHT = { def: 330, min: 260, max: 620 }
+const MIN_MAP = 320
+
+function loadLayout() {
+  try {
+    const l = JSON.parse(localStorage.getItem(LAYOUT_KEY))
+    if (l) return { leftW: l.leftW ?? LEFT.def, rightW: l.rightW ?? RIGHT.def, showLeft: l.showLeft ?? true, showRight: l.showRight ?? true }
+  } catch {
+    /* defaults */
+  }
+  return { leftW: LEFT.def, rightW: RIGHT.def, showLeft: true, showRight: true }
+}
 
 // ---------- where a reality sits in space ----------
 // X: time · Y: material upside (log scale) · Z: fulfilment or stress load
@@ -63,7 +76,11 @@ export default function App() {
   const [selectedId, setSelectedId] = useState('r')
   const [editingFork, setEditingFork] = useState(null)
   const [sprout, setSprout] = useState({ root: 'r', depth: 0 })
-  const [showVars, setShowVars] = useState(true)
+  const initialLayout = useMemo(loadLayout, [])
+  const [showVars, setShowVars] = useState(initialLayout.showLeft)
+  const [showDetails, setShowDetails] = useState(initialLayout.showRight)
+  const [leftW, setLeftW] = useState(initialLayout.leftW)
+  const [rightW, setRightW] = useState(initialLayout.rightW)
   const [size, setSize] = useState({ w: window.innerWidth, h: window.innerHeight })
   const fgRef = useRef()
   const fitOnStop = useRef(true)
@@ -76,6 +93,10 @@ export default function App() {
   useEffect(() => {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({ vars, forks, seed, zMode }))
   }, [vars, forks, seed, zMode])
+
+  useEffect(() => {
+    localStorage.setItem(LAYOUT_KEY, JSON.stringify({ leftW, rightW, showLeft: showVars, showRight: showDetails }))
+  }, [leftW, rightW, showVars, showDetails])
 
   useEffect(() => {
     const onResize = () => setSize({ w: window.innerWidth, h: window.innerHeight })
@@ -269,10 +290,29 @@ export default function App() {
       Weight ${pct(n.p)}${n.notes.length ? `<br><span style="color:#ff8a95">⚠ ${esc(n.notes[0].label)}</span>` : ''}</div>`
   }, [])
 
-  const graphW = Math.max(320, size.w - (showVars ? LEFT_W : 0) - RIGHT_W)
+  // Panel widths actually used: never squeeze the map below MIN_MAP.
+  const lw = showVars ? Math.min(leftW, Math.max(LEFT.min, size.w - MIN_MAP - (showDetails ? RIGHT.min : 0))) : 0
+  const rw = showDetails ? Math.min(rightW, Math.max(RIGHT.min, size.w - MIN_MAP - lw)) : 0
+  const graphW = Math.max(MIN_MAP, size.w - lw - rw)
+  const mapOnly = !showVars && !showDetails
+
+  // Refit the camera when the map area changes size a lot (e.g. a panel opens or closes).
+  const lastW = useRef(graphW)
+  useEffect(() => {
+    if (Math.abs(graphW - lastW.current) < 120) return
+    lastW.current = graphW
+    const id = setTimeout(() => fgRef.current?.zoomToFit(500, 30), 60)
+    return () => clearTimeout(id)
+  }, [graphW])
+
+  const toggleMapOnly = () => {
+    const show = mapOnly
+    setShowVars(show)
+    setShowDetails(show)
+  }
 
   return (
-    <div className="app" style={{ gridTemplateColumns: `${showVars ? LEFT_W : 0}px 1fr ${RIGHT_W}px` }}>
+    <div className="app" style={{ gridTemplateColumns: `${lw}px 1fr ${rw}px` }}>
       {showVars ? (
         <VariablesPanel
           values={editingVars}
@@ -352,6 +392,14 @@ export default function App() {
             <button className="chip" onClick={reroll} title="Same variables, different luck">
               ↻ Reroll fate · world #{seed}
             </button>
+            <button className="chip" onClick={toggleMapOnly} title={mapOnly ? 'Bring back both panels' : 'Hide both panels and give the map the whole window'}>
+              {mapOnly ? '⤡ Show panels' : '⤢ Map only'}
+            </button>
+            {!showDetails && !mapOnly && (
+              <button className="chip" onClick={() => setShowDetails(true)}>
+                Details ‹
+              </button>
+            )}
           </div>
         </header>
 
@@ -366,7 +414,9 @@ export default function App() {
         </div>
       </main>
 
+      {showDetails ? (
       <RealityPanel
+        onHide={() => setShowDetails(false)}
         tree={tree}
         nodeId={selected}
         focusId={focus}
@@ -380,6 +430,29 @@ export default function App() {
         }}
         onRemoveFork={removeFork}
       />
+      ) : (
+        <div />
+      )}
+        {showVars && (
+          <Splitter
+            side="left"
+            at={lw}
+            width={lw}
+            limits={{ min: LEFT.min, max: Math.min(LEFT.max, size.w - rw - MIN_MAP) }}
+            onResize={setLeftW}
+            onReset={() => setLeftW(LEFT.def)}
+          />
+        )}
+        {showDetails && (
+          <Splitter
+            side="right"
+            at={rw}
+            width={rw}
+            limits={{ min: RIGHT.min, max: Math.min(RIGHT.max, size.w - lw - MIN_MAP) }}
+            onResize={setRightW}
+            onReset={() => setRightW(RIGHT.def)}
+          />
+        )}
     </div>
   )
 }
@@ -457,7 +530,61 @@ function VariablesPanel({ values, onChange, editingFork, onStopEditing, onHide, 
 
 // ---------- right: the selected reality ----------
 
-function RealityPanel({ tree, nodeId, focusId, onSelect, onDrill, onUp, onFork, onEditFork, onRemoveFork }) {
+// A draggable edge between the map and a panel. Drag it, use the arrow keys
+// when it has focus, or double-click it to go back to the default width.
+function Splitter({ side, at, width, limits, onResize, onReset }) {
+  const clampW = (w) => Math.round(Math.max(limits.min, Math.min(limits.max, w)))
+  const onPointerDown = (e) => {
+    e.preventDefault()
+    const el = e.currentTarget
+    el.setPointerCapture(e.pointerId)
+    const startX = e.clientX
+    const startW = width
+    document.body.classList.add('resizing')
+    const move = (ev) => {
+      const dx = ev.clientX - startX
+      onResize(clampW(side === 'left' ? startW + dx : startW - dx))
+    }
+    const up = () => {
+      document.body.classList.remove('resizing')
+      el.removeEventListener('pointermove', move)
+      el.removeEventListener('pointerup', up)
+      el.removeEventListener('pointercancel', up)
+    }
+    el.addEventListener('pointermove', move)
+    el.addEventListener('pointerup', up)
+    el.addEventListener('pointercancel', up)
+  }
+  const onKeyDown = (e) => {
+    const step = e.shiftKey ? 60 : 20
+    const grow = side === 'left' ? 'ArrowRight' : 'ArrowLeft'
+    const shrink = side === 'left' ? 'ArrowLeft' : 'ArrowRight'
+    if (e.key === grow) onResize(clampW(width + step))
+    else if (e.key === shrink) onResize(clampW(width - step))
+    else return
+    e.preventDefault()
+    e.stopPropagation()
+  }
+  return (
+    <div
+      className={`splitter ${side}`}
+      style={{ [side]: at - 6 }}
+      role="separator"
+      aria-orientation="vertical"
+      aria-label={side === 'left' ? 'Resize variables panel' : 'Resize details panel'}
+      aria-valuenow={width}
+      aria-valuemin={limits.min}
+      aria-valuemax={limits.max}
+      tabIndex={0}
+      title="Drag to resize · double-click to reset"
+      onPointerDown={onPointerDown}
+      onKeyDown={onKeyDown}
+      onDoubleClick={onReset}
+    />
+  )
+}
+
+function RealityPanel({ tree, nodeId, focusId, onSelect, onDrill, onUp, onFork, onEditFork, onRemoveFork, onHide }) {
   const n = tree.nodes[nodeId]
   const a = ARCHETYPES[n.archetype]
   const story = pathTo(tree, nodeId).slice(1).map((id) => tree.nodes[id])
@@ -466,9 +593,14 @@ function RealityPanel({ tree, nodeId, focusId, onSelect, onDrill, onUp, onFork, 
 
   return (
     <aside className="panel right">
-      <div className="arch" style={{ '--c': a.color }}>
-        <i />
-        {a.name}
+      <div className="panel-head">
+        <div className="arch" style={{ '--c': a.color }}>
+          <i />
+          {a.name}
+        </div>
+        <button className="icon" onClick={onHide} title="Hide details">
+          ›
+        </button>
       </div>
       <h2>{n.depth === 0 ? 'Now' : `${STEP_LABELS[n.depth]}: ${n.event.label}`}</h2>
       {n.depth > 0 && (
