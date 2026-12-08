@@ -6,8 +6,8 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import {
   ARCHETYPES,
   ARCHETYPE_ORDER,
-  STEPS,
-  STEP_LABELS,
+  HORIZON,
+  horizonLabel,
   grow,
   outcomes,
   pathTo,
@@ -35,7 +35,8 @@ function loadLayout() {
 // ---------- where a reality sits in space ----------
 // X: time · Y: material upside (log scale) · Z: fulfilment or stress load
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x))
-const X = (t) => Math.log2(1 + t) * 78 - 135
+// Time is spread on a log scale across the same width whatever the horizon.
+const X = (t, h) => (Math.log2(1 + (t * 10) / h) / Math.log2(11)) * 270 - 135
 const Y = (w) => clamp(Math.log10(w), -1.6, 2.2) * 78
 const Z = (s, mode) => ((mode === 'stress' ? s.stress : s.fulfil) - 50) * 2.2
 const jitter = (id, k) => {
@@ -51,11 +52,11 @@ const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
 function loadSaved() {
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY))
-    if (saved?.vars) return { vars: { ...defaultVars(), ...saved.vars }, seed: saved.seed ?? 1, forks: saved.forks ?? {}, zMode: saved.zMode ?? 'fulfil' }
+    if (saved?.vars) return { vars: { ...defaultVars(), ...saved.vars }, seed: saved.seed ?? 1, forks: saved.forks ?? {}, zMode: saved.zMode ?? 'fulfil', horizon: saved.horizon ?? HORIZON.def }
   } catch {
     /* start fresh */
   }
-  return { vars: defaultVars(), seed: 1, forks: {}, zMode: 'fulfil' }
+  return { vars: defaultVars(), seed: 1, forks: {}, zMode: 'fulfil', horizon: HORIZON.def }
 }
 
 // If a node vanished (say a what-if was removed), fall back to its nearest surviving ancestor.
@@ -70,8 +71,9 @@ export default function App() {
   const [forks, setForks] = useState(initial.forks)
   const [seed, setSeed] = useState(initial.seed)
   const [zMode, setZMode] = useState(initial.zMode)
+  const [horizon, setHorizon] = useState(initial.horizon)
   // What the simulation actually uses: settles 200 ms after the last slider move.
-  const [committed, setCommitted] = useState({ vars: initial.vars, forks: initial.forks })
+  const [committed, setCommitted] = useState({ vars: initial.vars, forks: initial.forks, horizon: initial.horizon })
   const [focusId, setFocusId] = useState('r')
   const [selectedId, setSelectedId] = useState('r')
   const [editingFork, setEditingFork] = useState(null)
@@ -86,13 +88,13 @@ export default function App() {
   const fitOnStop = useRef(true)
 
   useEffect(() => {
-    const id = setTimeout(() => setCommitted({ vars, forks }), 200)
+    const id = setTimeout(() => setCommitted({ vars, forks, horizon }), 200)
     return () => clearTimeout(id)
-  }, [vars, forks])
+  }, [vars, forks, horizon])
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ vars, forks, seed, zMode }))
-  }, [vars, forks, seed, zMode])
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ vars, forks, seed, zMode, horizon }))
+  }, [vars, forks, seed, zMode, horizon])
 
   useEffect(() => {
     localStorage.setItem(LAYOUT_KEY, JSON.stringify({ leftW, rightW, showLeft: showVars, showRight: showDetails }))
@@ -104,14 +106,14 @@ export default function App() {
     return () => window.removeEventListener('resize', onResize)
   }, [])
 
-  const tree = useMemo(() => grow(committed.vars, seed, committed.forks), [committed, seed])
+  const tree = useMemo(() => grow(committed.vars, seed, committed.forks, committed.horizon), [committed, seed])
 
   const focus = nearest(tree, focusId)
   const selected = nearest(tree, selectedId)
 
   // Sprouting: after a reroll or a new what-if, the branch grows out one step at a time.
   useEffect(() => {
-    if (sprout.depth >= STEPS.length - 1) {
+    if (sprout.depth >= tree.steps.length - 1) {
       fitOnStop.current = true
       return
     }
@@ -132,7 +134,7 @@ export default function App() {
   const graphData = useMemo(() => {
     const nodes = visibleIds.map((id) => {
       const n = tree.nodes[id]
-      const x = X(n.t)
+      const x = X(n.t, tree.horizon)
       const y = Y(n.state.wealth) + jitter(id, 7) - 3
       const z = Z(n.state, zMode) + jitter(id, 13) - 3
       return { id, n, x, y, z, fx: x, fy: y, fz: z }
@@ -171,14 +173,15 @@ export default function App() {
     }
     const y0 = Y(0.025) - 8
     const z0 = -120
-    const x0 = X(0) - 14
+    const x0 = X(0, 1) - 14
     const V = (x, y, z) => new THREE.Vector3(x, y, z)
-    line(V(x0, y0, z0), V(X(10) + 20, y0, z0))
-    STEPS.forEach((t, i) => {
-      line(V(X(t), y0, z0), V(X(t), y0 + 4, z0))
-      label(STEP_LABELS[i], V(X(t), y0 - 7, z0), 4.5)
+    const h = tree.horizon
+    line(V(x0, y0, z0), V(X(h, h) + 20, y0, z0))
+    tree.steps.forEach((t, i) => {
+      line(V(X(t, h), y0, z0), V(X(t, h), y0 + 4, z0))
+      label(tree.labels[i], V(X(t, h), y0 - 7, z0), 4.5)
     })
-    label('Time →', V(X(10) + 34, y0, z0), 5, '#aab3c5')
+    label('Time →', V(X(h, h) + 34, y0, z0), 5, '#aab3c5')
     line(V(x0, y0, z0), V(x0, Y(150), z0))
     ;[[0.1, '×0.1'], [1, '×1'], [10, '×10'], [100, '×100']].forEach(([w, txt]) => {
       line(V(x0, Y(w), z0), V(x0 + 4, Y(w), z0))
@@ -190,7 +193,7 @@ export default function App() {
     const scene = fg.scene()
     scene.add(group)
     return () => scene.remove(group)
-  }, [zMode])
+  }, [zMode, tree.horizon, tree.steps, tree.labels])
 
   // ---------- actions ----------
 
@@ -267,7 +270,7 @@ export default function App() {
       const isSel = n.id === selected
       const isFocus = n.id === focus
       if (!isSel && !isFocus && !n.forked) return null
-      const text = n.forked && !isSel && !isFocus ? '◆ what-if' : n.depth === 0 ? 'Now' : `${STEP_LABELS[n.depth]} · ${n.event.label}`
+      const text = n.forked && !isSel && !isFocus ? '◆ what-if' : n.depth === 0 ? 'Now' : `${tree.labels[n.depth]} · ${n.event.label}`
       const s = new SpriteText(text)
       s.textHeight = isSel ? 5 : 4
       s.color = isSel ? '#ffffff' : n.forked ? '#e3c8ff' : '#c9d0de'
@@ -277,18 +280,18 @@ export default function App() {
       s.position.y = 9
       return s
     },
-    [selected, focus]
+    [selected, focus, tree]
   )
 
   const nodeLabel = useCallback((g) => {
     const n = g.n
     const a = ARCHETYPES[n.archetype]
     if (n.depth === 0) return '<b>Now</b><br>Where every reality begins'
-    return `<div class="tip"><b>${esc(STEP_LABELS[n.depth])}</b> · ${esc(n.event.label)}<br>
+    return `<div class="tip"><b>${esc(tree.labels[n.depth])}</b> · ${esc(n.event.label)}<br>
       <span style="color:${a.color}">● ${esc(a.name)}</span><br>
       Wealth ×${n.state.wealth.toFixed(1)} · Fulfilment ${n.state.fulfil.toFixed(0)} · Stress ${n.state.stress.toFixed(0)}<br>
       Weight ${pct(n.p)}${n.notes.length ? `<br><span style="color:#ff8a95">⚠ ${esc(n.notes[0].label)}</span>` : ''}</div>`
-  }, [])
+  }, [tree])
 
   // Panel widths actually used: never squeeze the map below MIN_MAP.
   const lw = showVars ? Math.min(leftW, Math.max(LEFT.min, size.w - MIN_MAP - (showDetails ? RIGHT.min : 0))) : 0
@@ -317,7 +320,17 @@ export default function App() {
         <VariablesPanel
           values={editingVars}
           onChange={setVar}
-          editingFork={editingFork && forks[editingFork] ? tree.nodes[editingFork] : null}
+          editingFork={
+            editingFork && forks[editingFork] && tree.nodes[editingFork]
+              ? { ...tree.nodes[editingFork], label: tree.labels[tree.nodes[editingFork].depth] }
+              : null
+          }
+          horizon={horizon}
+          onHorizon={(h) => {
+            setHorizon(h)
+            setSprout({ root: 'r', depth: 0 })
+            fitOnStop.current = true
+          }}
           onStopEditing={() => setEditingFork(null)}
           onHide={() => setShowVars(false)}
           onReset={() => setVars(defaultVars())}
@@ -375,7 +388,7 @@ export default function App() {
                   title={tree.nodes[id].event?.label ?? 'Now'}
                   onClick={() => drillTo(id)}
                 >
-                  {STEP_LABELS[tree.nodes[id].depth]}
+                  {tree.labels[tree.nodes[id].depth]}
                 </button>
               </span>
             ))}
@@ -459,7 +472,7 @@ export default function App() {
 
 // ---------- left: the variables ----------
 
-function VariablesPanel({ values, onChange, editingFork, onStopEditing, onHide, onReset }) {
+function VariablesPanel({ values, onChange, editingFork, onStopEditing, onHide, onReset, horizon, onHorizon }) {
   return (
     <aside className="panel left">
       <div className="panel-head">
@@ -472,13 +485,41 @@ function VariablesPanel({ values, onChange, editingFork, onStopEditing, onHide, 
         <div className="banner fork">
           <b>Editing a what-if</b>
           <span>
-            From {STEP_LABELS[editingFork.depth]} · {editingFork.event?.label ?? 'Now'}. Changes reshape only this branch.
+            From {editingFork.label} · {editingFork.event?.label ?? 'Now'}. Changes reshape only this branch.
           </span>
           <button onClick={onStopEditing}>Back to base settings</button>
         </div>
       ) : (
-        <p className="lede">Set your variables. Every change regrows the tree of ten-year realities.</p>
+        <p className="lede">Set your variables. Every change regrows the tree of realities.</p>
       )}
+      <section className="horizon" title="How far ahead to look. The tree always has five steps after Now; a longer horizon spaces them further apart.">
+        <div className="var-head">
+          <label htmlFor="v-horizon">Time Horizon</label>
+          <output>{horizonLabel(horizon)}</output>
+        </div>
+        <input
+          id="v-horizon"
+          type="range"
+          min={HORIZON.min}
+          max={HORIZON.max}
+          step={1}
+          value={horizon}
+          disabled={Boolean(editingFork)}
+          onChange={(e) => onHorizon(Number(e.target.value))}
+        />
+        <div className="ends">
+          <span>{horizonLabel(HORIZON.min)}</span>
+          <span>{horizonLabel(HORIZON.max)}</span>
+        </div>
+        <div className="presets" role="group" aria-label="Quick horizons">
+          {[1, 2, 3, 5, 10, 20].map((h) => (
+            <button key={h} className={horizon === h ? 'on' : ''} disabled={Boolean(editingFork)} onClick={() => onHorizon(h)}>
+              {h}y
+            </button>
+          ))}
+        </div>
+        {editingFork && <small className="note">The horizon applies to the whole tree. Change it in the base settings.</small>}
+      </section>
       {GROUPS.map((g) => (
         <details key={g.id} open>
           <summary>
@@ -602,7 +643,7 @@ function RealityPanel({ tree, nodeId, focusId, onSelect, onDrill, onUp, onFork, 
           ›
         </button>
       </div>
-      <h2>{n.depth === 0 ? 'Now' : `${STEP_LABELS[n.depth]}: ${n.event.label}`}</h2>
+      <h2>{n.depth === 0 ? 'Now' : `${tree.labels[n.depth]}: ${n.event.label}`}</h2>
       {n.depth > 0 && (
         <p className="muted">
           Weight {pct(n.p)} of all realities ({oneIn(n.p)})
@@ -648,7 +689,7 @@ function RealityPanel({ tree, nodeId, focusId, onSelect, onDrill, onUp, onFork, 
             {story.map((s) => (
               <li key={s.id}>
                 <button className="step" onClick={() => onSelect(s.id)}>
-                  <span className="when">{STEP_LABELS[s.depth]}</span>
+                  <span className="when">{tree.labels[s.depth]}</span>
                   <span className="what" style={{ color: ARCHETYPES[s.archetype].color }}>
                     {s.event.label}
                   </span>
@@ -670,7 +711,7 @@ function RealityPanel({ tree, nodeId, focusId, onSelect, onDrill, onUp, onFork, 
 
       <section>
         <h3>
-          Where {out.count.toLocaleString()} ten-year realities land
+          Where {out.count.toLocaleString()} realities land at {horizonLabel(tree.horizon)}
           {n.children.length ? ' from here' : ' in this view'}
         </h3>
         <div className="dist">

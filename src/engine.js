@@ -1,13 +1,32 @@
 // The reality engine. From a set of variables and a seed it grows a tree of
-// futures: Now → 6 months → 1 year → 2 years → 5 years → 10 years, four
-// branches per step (4^5 = 1,024 ten-year realities). A what-if fork re-grows
+// futures over a chosen time horizon (1–30 years). There are always five
+// steps after Now, spaced like 6 months → 1 → 2 → 5 → 10 years on a 10-year
+// horizon, with four branches per step (4^5 = 1,024 realities at the horizon,
+// however long it is). A what-if fork re-grows
 // one node's branch with its own variables and six branches per step.
 //
 // Everything is deterministic: the same variables, seed and forks always
 // grow the same tree.
 
-export const STEPS = [0, 0.5, 1, 2, 5, 10] // years at depth 0..5
-export const STEP_LABELS = ['Now', '6 months', '1 year', '2 years', '5 years', '10 years']
+export const HORIZON = { min: 1, max: 30, def: 10 }
+const STEP_FRACTIONS = [0, 0.05, 0.1, 0.2, 0.5, 1]
+
+// Years at depth 0..5 for a horizon in years.
+export const stepsFor = (horizon) => STEP_FRACTIONS.map((f) => f * horizon)
+
+// A point in time in plain words: weeks, months or years.
+export function timeLabel(t) {
+  if (t === 0) return 'Now'
+  const weeks = Math.round(t * 52)
+  if (t < 1 / 12 + 0.001) return `${weeks} week${weeks === 1 ? '' : 's'}`
+  if (t < 1 - 0.001) {
+    const m = Math.round(t * 12)
+    return `${m} month${m === 1 ? '' : 's'}`
+  }
+  const y = Math.round(t * 10) / 10
+  return `${y} year${y === 1 ? '' : 's'}`
+}
+export const horizonLabel = (h) => `${h} year${h === 1 ? '' : 's'}`
 const BRANCH = 4
 const FORK_BRANCH = 6
 
@@ -218,14 +237,15 @@ function settle(s) {
   if (s.stress >= 85 || s.energy <= 12 || s.wealth < 0.3) s.broken = true
 }
 
-// The bar for "breakout" and "steady" rises with time: ×3 at six months is
-// remarkable, ×3 after ten years is ordinary.
+// The bars for "breakout" and "steady" rise with time, the way compounding
+// does: ×3 at six months is remarkable, ×3 after ten years is ordinary, and
+// over 30 years even steady growth multiplies many times.
 export function archetypeOf(s, t) {
   if (s.broken) return 'collapse'
   if (s.pivoted) return 'pivot'
-  if (s.wealth >= 2.2 + t * 0.9) return 'breakout'
+  if (s.wealth >= 2.4 * Math.exp(0.1 * t)) return 'breakout'
   if (s.fulfil >= 62 && s.stress <= 48) return 'freedom'
-  if (s.wealth >= 1 + t * 0.15) return 'steady'
+  if (s.wealth >= Math.exp(0.085 * t)) return 'steady'
   return 'stall'
 }
 
@@ -260,7 +280,9 @@ function initialState(v) {
 
 // ---------- growing the tree ----------
 
-export function grow(vars, seed, forks = {}) {
+export function grow(vars, seed, forks = {}, horizon = HORIZON.def) {
+  const STEPS = stepsFor(horizon)
+  const labels = STEPS.map(timeLabel)
   const nodes = {}
   const rootId = 'r'
 
@@ -301,7 +323,7 @@ export function grow(vars, seed, forks = {}) {
 
   const v0 = normalise(vars)
   visit(rootId, null, 0, initialState(v0), vars, BRANCH, 1, 1, null, [])
-  return { rootId, nodes }
+  return { rootId, nodes, steps: STEPS, labels, horizon }
 }
 
 // ---------- helpers for the views ----------
@@ -318,7 +340,7 @@ export function subtreeIds(tree, id, out = []) {
   return out
 }
 
-// Ten-year outcomes under a node, weighted by probability.
+// Outcomes at the horizon under a node, weighted by probability.
 export function outcomes(tree, id) {
   const leaves = subtreeIds(tree, id).map((n) => tree.nodes[n]).filter((n) => n.children.length === 0)
   const base = tree.nodes[id].p

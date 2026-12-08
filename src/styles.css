@@ -140,3 +140,20 @@ blockquote { margin: 0; padding: 10px 12px; border-left: 2px solid #b26bff; back
 .splitter:hover::after, .splitter:focus-visible::after, body.resizing .splitter::after { background: #b26bff; }
 body.resizing { cursor: col-resize; user-select: none; }
 body.resizing canvas { pointer-events: none; }
+
+/* ---------- time horizon ---------- */
+.horizon {
+  margin: 10px 0 12px; padding: 10px 12px; border-radius: 10px;
+  background: rgba(255, 197, 61, 0.06); border: 1px solid rgba(255, 197, 61, 0.28);
+}
+.horizon .var-head label { color: #ffe2a0; font-weight: 650; }
+.horizon output { font-size: 13px; font-weight: 650; }
+.horizon input[type='range'] { accent-color: #ffc53d; }
+.presets { display: flex; gap: 4px; margin-top: 8px; }
+.presets button {
+  flex: 1; padding: 3px 0; border-radius: 6px; font-size: 12px;
+  background: #121828; border: 1px solid #262e44; color: #aab3c5;
+}
+.presets button.on { background: #ffc53d; border-color: #ffc53d; color: #1a1406; font-weight: 650; }
+.horizon input:disabled, .presets button:disabled { opacity: 0.4; cursor: not-allowed; }
+.horizon .note { display: block; margin-top: 6px; color: #8b94a8; }

@@ -7,8 +7,10 @@ or venture, and watch about 1,000 ten-year realities grow as a 3D tree you can d
 
 - **Variables** (left panel), in four groups: Player Stats, The Engine, The Arena and
   Chaos Multipliers. Every change regrows the tree.
-- **The tree**: Now → 6 months → 1 year → 2 years → 5 years → 10 years, with four branches
-  per step (1,024 ten-year realities). Each branch is an event (a price war, an AI
+- **Time horizon** (top of the Variables panel): 1–30 years, default 10. The tree always has
+  five steps after Now, spaced like 6 months → 1 → 2 → 5 → 10 years on a 10-year horizon.
+- **The tree**: four branches
+  per step (1,024 realities at the horizon). Each branch is an event (a price war, an AI
   windfall, a moonshot that blows up…) weighted by your variables.
 - **Space**: X is time, Y is material upside (log scale), and Z is fulfilment or stress
   load (toggle at the top).
