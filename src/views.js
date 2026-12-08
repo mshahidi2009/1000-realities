@@ -1,0 +1,308 @@
+// Turns a tree of realities into what the 3D map draws, for each view:
+//   strands - similar realities bundled into one glowing strand per archetype per step
+//   all     - every reality, dimmed by how unlikely it is (fog of war)
+//   cone    - the cone of plausibility (drawn separately) plus the selected path
+//   web     - the causal web: what drives what (see causalWeb in engine.js)
+import * as THREE from 'three'
+import { ARCHETYPES, pathTo } from './engine.js'
+
+export const BG = '#05070d'
+const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x))
+
+// ---------- axes ----------
+// X: time, log-spread across the same width whatever the horizon.
+export const X = (t, h) => (Math.log2(1 + (t * 10) / h) / Math.log2(11)) * 270 - 135
+// Y: material upside, log scale.
+export const Y = (w) => clamp(Math.log10(w), -1.6, 2.2) * 78
+
+export const Z_MODES = {
+  fulfil: { name: 'Fulfilment', axis: 'Fulfilment & autonomy →' },
+  stress: { name: 'Stress', axis: 'Stress load →' },
+  prob: { name: 'Likelihood', axis: 'More likely →' },
+  risk: { name: 'Risk', axis: 'Volatility (risk) →' },
+}
+
+// Z depends on the chosen depth lens.
+export function makeZ(tree, mode) {
+  const perDepth = {}
+  for (const n of Object.values(tree.nodes)) perDepth[n.depth] = (perDepth[n.depth] ?? 0) + 1
+  return (n) => {
+    if (mode === 'stress') return (n.state.stress - 50) * 2.2
+    if (mode === 'prob') return clamp(Math.log10(n.p * perDepth[n.depth]) * 60, -110, 110)
+    if (mode === 'risk') return clamp(n.vol * 160 - 80, -110, 110)
+    return (n.state.fulfil - 50) * 2.2
+  }
+}
+
+function jitter(id, k) {
+  let h = k
+  for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) | 0
+  return ((h % 1000) / 1000) * 6 - 3
+}
+
+function positionOf(tree, n, zf, withJitter = true) {
+  return {
+    x: X(n.t, tree.horizon),
+    y: Y(n.state.wealth) + (withJitter ? jitter(n.id, 7) : 0),
+    z: zf(n) + (withJitter ? jitter(n.id, 13) : 0),
+  }
+}
+
+// A colour faded toward the background: brightness 1 = full colour (and full
+// glow), 0 = invisible. The bloom only lights bright colours, so the glow
+// follows probability.
+const dimCache = new Map()
+const bgColor = new THREE.Color(BG)
+export function dim(hex, b) {
+  const k = `${hex}:${Math.round(clamp(b, 0, 1) * 40)}`
+  let out = dimCache.get(k)
+  if (!out) {
+    out = `#${new THREE.Color(hex).lerp(bgColor, 1 - Math.round(clamp(b, 0, 1) * 40) / 40).getHexString()}`
+    dimCache.set(k, out)
+  }
+  return out
+}
+
+const colorOf = (n) => ARCHETYPES[n.archetype].color
+const PATH = '#ffffff'
+
+// ---------- tree views ----------
+
+export function buildTreeView({ tree, ids, focus, selected, zMode, mode }) {
+  const zf = makeZ(tree, zMode)
+  const anc = pathTo(tree, focus)
+  const ancSet = new Set(anc)
+  const sel = pathTo(tree, selected).filter((id) => ids.includes(id))
+  const selSet = new Set(sel)
+  const nodes = new Map()
+  const links = []
+
+  const addReality = (id, bright, val) => {
+    if (nodes.has(id)) return
+    const n = tree.nodes[id]
+    nodes.set(id, { id, kind: 'reality', n, ...positionOf(tree, n, zf), color: dim(colorOf(n), bright), val, bright })
+  }
+  const chain = (list, color, width) => {
+    for (let i = 1; i < list.length; i++) links.push({ source: list[i - 1], target: list[i], color, width, kind: 'path' })
+  }
+
+  if (mode === 'all') {
+    const maxP = {}
+    for (const id of ids) {
+      const n = tree.nodes[id]
+      maxP[n.depth] = Math.max(maxP[n.depth] ?? 0, n.p)
+    }
+    for (const id of ids) {
+      const n = tree.nodes[id]
+      const rel = Math.sqrt(n.p / maxP[n.depth])
+      const on = selSet.has(id) || ancSet.has(id)
+      const bright = on ? 1 : 0.07 + 0.93 * rel
+      addReality(id, bright, n.depth === 0 ? 4 : on ? 3 : 0.3 + 3.5 * rel)
+      const parent = n.parent
+      if (parent && ids.includes(parent)) {
+        links.push({
+          source: parent,
+          target: id,
+          color: on && selSet.has(parent) ? PATH : dim(colorOf(n), bright * 0.9),
+          width: on && selSet.has(parent) ? 1.6 : 0.08 + 2.2 * rel * rel,
+          kind: 'reality',
+        })
+      }
+    }
+    return { nodes: [...nodes.values()], links }
+  }
+
+  // Strands and cone both start from the path down to the focus and the selected path.
+  anc.forEach((id) => addReality(id, 1, tree.nodes[id].depth === 0 ? 4 : 2.5))
+  chain(anc, PATH, 1.4)
+
+  if (mode === 'strands') {
+    const base = tree.nodes[focus].p
+    const bundles = new Map()
+    const keyOf = (id) => (ancSet.has(id) ? id : `b:${tree.nodes[id].depth}:${tree.nodes[id].archetype}`)
+    for (const id of ids) {
+      if (ancSet.has(id)) continue
+      const n = tree.nodes[id]
+      const key = keyOf(id)
+      let b = bundles.get(key)
+      if (!b) {
+        b = { id: key, depth: n.depth, archetype: n.archetype, p: 0, count: 0, sx: 0, sy: 0, sz: 0, top: n }
+        bundles.set(key, b)
+      }
+      const pos = positionOf(tree, n, zf, false)
+      b.p += n.p
+      b.count += 1
+      b.sx += pos.x * n.p
+      b.sy += pos.y * n.p
+      b.sz += pos.z * n.p
+      if (n.p > b.top.p) b.top = n
+    }
+    const maxShare = {}
+    for (const b of bundles.values()) maxShare[b.depth] = Math.max(maxShare[b.depth] ?? 0, b.p)
+    for (const b of bundles.values()) {
+      const share = b.p / base
+      const bright = 0.3 + 0.7 * Math.sqrt(b.p / maxShare[b.depth])
+      nodes.set(b.id, {
+        id: b.id, kind: 'bundle', b: { ...b, share },
+        x: b.sx / b.p, y: b.sy / b.p, z: b.sz / b.p,
+        color: dim(ARCHETYPES[b.archetype].color, bright), val: 1.5 + share * 70, bright,
+      })
+    }
+    // Labels for the strands at the horizon: nudge apart any that would overlap.
+    const ends = [...nodes.values()].filter((nd) => nd.kind === 'bundle' && nd.b.depth === tree.steps.length - 1).sort((p, q) => q.y - p.y)
+    let lastY = Infinity
+    for (const nd of ends) {
+      const want = Math.min(nd.y, lastY - 7)
+      nd.labelDy = want - nd.y
+      lastY = want
+    }
+    // One link per (strand -> strand), as thick as the share of realities flowing along it.
+    const flows = new Map()
+    for (const id of ids) {
+      if (ancSet.has(id)) continue
+      const n = tree.nodes[id]
+      if (!n.parent || !ids.includes(n.parent)) continue
+      const k = `${keyOf(n.parent)}>${keyOf(id)}`
+      const f = flows.get(k) ?? { source: keyOf(n.parent), target: keyOf(id), p: 0, archetype: n.archetype }
+      f.p += n.p
+      flows.set(k, f)
+    }
+    const maxFlow = Math.max(...[...flows.values()].map((f) => f.p))
+    for (const f of flows.values()) {
+      const rel = Math.sqrt(f.p / maxFlow)
+      links.push({
+        source: f.source, target: f.target, kind: 'strand',
+        color: dim(ARCHETYPES[f.archetype].color, 0.2 + 0.8 * rel), width: clamp(Math.sqrt(f.p / base) * 9, 0.35, 8),
+      })
+    }
+  }
+
+  // The selected reality's own path, drawn over the strands or cone.
+  const own = sel.filter((id) => !ancSet.has(id))
+  own.forEach((id) => addReality(id, 1, 2.5))
+  if (own.length) chain([anc.at(-1), ...own], PATH, 1.6)
+
+  return { nodes: [...nodes.values()], links }
+}
+
+// ---------- cone of plausibility ----------
+// Per time step: the middle 80% of realities (10th to 90th percentile,
+// weighted by probability) in upside and in depth, plus the median.
+
+function quantiles(items, f) {
+  const sorted = [...items].sort((a, b) => a.v - b.v)
+  const total = sorted.reduce((a, x) => a + x.w, 0)
+  return f.map((q) => {
+    let acc = 0
+    for (const x of sorted) {
+      acc += x.w
+      if (acc >= q * total) return x.v
+    }
+    return sorted.at(-1).v
+  })
+}
+
+export function coneStats({ tree, ids, zMode }) {
+  const zf = makeZ(tree, zMode)
+  const byDepth = new Map()
+  for (const id of ids) {
+    const n = tree.nodes[id]
+    if (!byDepth.has(n.depth)) byDepth.set(n.depth, [])
+    byDepth.get(n.depth).push(n)
+  }
+  return [...byDepth.keys()].sort((a, b) => a - b).map((d) => {
+    const list = byDepth.get(d)
+    const pos = list.map((n) => ({ ...positionOf(tree, n, zf, false), w: n.p }))
+    const [y10, y50, y90] = quantiles(pos.map((p) => ({ v: p.y, w: p.w })), [0.1, 0.5, 0.9])
+    const [z10, z50, z90] = quantiles(pos.map((p) => ({ v: p.z, w: p.w })), [0.1, 0.5, 0.9])
+    return { x: pos[0].x, y10, y50, y90, z10, z50, z90 }
+  })
+}
+
+export function coneObject(stats) {
+  const group = new THREE.Group()
+  if (stats.length < 2) return { group, lines: [] }
+  const SEG = 48
+  const rings = stats.map((s) => ({
+    x: s.x, cy: (s.y10 + s.y90) / 2, cz: (s.z10 + s.z90) / 2,
+    ry: Math.max(2, (s.y90 - s.y10) / 2), rz: Math.max(2, (s.z90 - s.z10) / 2),
+  }))
+  const verts = []
+  for (const r of rings) {
+    for (let j = 0; j < SEG; j++) {
+      const a = (j / SEG) * Math.PI * 2
+      verts.push(r.x, r.cy + r.ry * Math.cos(a), r.cz + r.rz * Math.sin(a))
+    }
+  }
+  const index = []
+  for (let i = 0; i < rings.length - 1; i++) {
+    for (let j = 0; j < SEG; j++) {
+      const a = i * SEG + j
+      const b = i * SEG + ((j + 1) % SEG)
+      const c = (i + 1) * SEG + j
+      const d = (i + 1) * SEG + ((j + 1) % SEG)
+      index.push(a, c, b, b, c, d)
+    }
+  }
+  const geo = new THREE.BufferGeometry()
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3))
+  geo.setIndex(index)
+  group.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
+    color: 0x4da3ff, transparent: true, opacity: 0.09, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending,
+  })))
+  const ringMat = new THREE.LineBasicMaterial({ color: 0x4da3ff, transparent: true, opacity: 0.35 })
+  rings.forEach((r, i) => {
+    const pts = []
+    for (let j = 0; j <= SEG; j++) {
+      const a = (j / SEG) * Math.PI * 2
+      pts.push(new THREE.Vector3(r.x, r.cy + r.ry * Math.cos(a), r.cz + r.rz * Math.sin(a)))
+    }
+    if (i > 0) group.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), ringMat))
+  })
+  const line = (key, color, label) => {
+    const pts = stats.map((s) => new THREE.Vector3(s.x, s[key], s.z50))
+    group.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color })))
+    return { label, color, at: pts.at(-1) }
+  }
+  return {
+    group,
+    lines: [
+      line('y90', 0xffc53d, 'Best case (top 10%)'),
+      line('y50', 0x9fd0ff, 'Most likely'),
+      line('y10', 0xff4d5e, 'Worst case (bottom 10%)'),
+    ],
+  }
+}
+
+// ---------- causal web ----------
+
+export const WEB_COLORS = { variable: '#ffc53d', event: '#7fb8ff', trap: '#ff4d5e', state: '#2fe0b0', up: '#2fe0b0', down: '#ff4d5e', trapLink: '#b26bff' }
+
+export function webNodeColor(node) {
+  if (node.kind === 'archetype') return ARCHETYPES[node.archetype].color
+  if (node.kind === 'trap') return node.active ? WEB_COLORS.trap : '#5a3340'
+  return WEB_COLORS[node.kind]
+}
+
+// Everything upstream and downstream of one node, for highlighting.
+export function webNeighbourhood(web, id) {
+  const out = new Set([id])
+  const walk = (start, forward) => {
+    const stack = [start]
+    while (stack.length) {
+      const cur = stack.pop()
+      for (const l of web.links) {
+        const s = typeof l.source === 'object' ? l.source.id : l.source
+        const t = typeof l.target === 'object' ? l.target.id : l.target
+        const [from, to] = forward ? [s, t] : [t, s]
+        if (from === cur && !out.has(to)) {
+          out.add(to)
+          stack.push(to)
+        }
+      }
+    }
+  }
+  walk(id, true)
+  walk(id, false)
+  return out
+}

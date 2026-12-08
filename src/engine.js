@@ -249,9 +249,16 @@ export function archetypeOf(s, t) {
   return 'stall'
 }
 
-// Pick n different events, weighted, without replacement.
+// Every event's weight in a given state.
+function eventWeights(v, s, t) {
+  return EVENTS.map((e) => ({ e, w: Math.max(0, e.w(v, s, t)) })).filter((x) => x.w > 0.001)
+}
+
+// Pick n different events, weighted, without replacement. Also returns the
+// weight of every possible event, so each branch can carry its true odds.
 function pickEvents(v, s, t, r, n) {
-  const pool = EVENTS.map((e) => ({ e, w: Math.max(0, e.w(v, s, t)) })).filter((x) => x.w > 0.001)
+  const pool = eventWeights(v, s, t)
+  const all = pool.reduce((a, x) => a + x.w, 0)
   const chosen = []
   while (chosen.length < n && pool.length) {
     const total = pool.reduce((a, x) => a + x.w, 0)
@@ -261,7 +268,7 @@ function pickEvents(v, s, t, r, n) {
     chosen.push(pool[i])
     pool.splice(i, 1)
   }
-  return chosen
+  return { chosen, all }
 }
 
 function initialState(v) {
@@ -275,6 +282,8 @@ function initialState(v) {
     disrupted: false,
     recalibrated: false,
     broken: false,
+    sq: 0, // sum of squared step returns, for volatility
+    n: 0,
   }
 }
 
@@ -286,14 +295,18 @@ export function grow(vars, seed, forks = {}, horizon = HORIZON.def) {
   const nodes = {}
   const rootId = 'r'
 
-  const visit = (id, parent, depth, state, effVars, branching, p, localP, event, notes) => {
+  // p      = share of this map (siblings share their parent's p; sums to 1 across a step)
+  // stepP  = true chance of this branch's event at its step, among every possible event
+  // pathP  = true chance of this exact sequence of events
+  const visit = (id, parent, depth, state, effVars, branching, p, localP, event, notes, stepP, pathP) => {
     const forked = Boolean(forks[id])
     if (forked) {
       effVars = forks[id]
       branching = FORK_BRANCH
     }
     const node = {
-      id, parent, depth, t: STEPS[depth], state, event, notes, p, localP, forked,
+      id, parent, depth, t: STEPS[depth], state, event, notes, p, localP, forked, stepP, pathP,
+      vol: state.n ? Math.sqrt(state.sq / state.n) : 0,
       vars: effVars, children: [],
       archetype: depth === 0 ? 'origin' : archetypeOf(state, STEPS[depth]),
     }
@@ -303,7 +316,7 @@ export function grow(vars, seed, forks = {}, horizon = HORIZON.def) {
     const r = rngFor(seed, id)
     const t = STEPS[depth + 1]
     const dt = t - STEPS[depth]
-    const picks = pickEvents(v, state, t, r, branching)
+    const { chosen: picks, all } = pickEvents(v, state, t, r, branching)
     const total = picks.reduce((a, x) => a + x.w, 0)
     picks.forEach(({ e, w }, i) => {
       const childId = `${id}.${i}`
@@ -315,14 +328,17 @@ export function grow(vars, seed, forks = {}, horizon = HORIZON.def) {
       e.apply(s, v, cr, note)
       rules(s, v, t, cr, note)
       settle(s)
+      const lr = Math.log(s.wealth / state.wealth)
+      s.sq += lr * lr
+      s.n += 1
       node.children.push(childId)
       visit(childId, id, depth + 1, s, effVars, branching, p * (w / total), w / total,
-        { id: e.id, label: e.label, text: e.text }, childNotes)
+        { id: e.id, label: e.label, text: e.text }, childNotes, w / all, pathP * (w / all))
     })
   }
 
   const v0 = normalise(vars)
-  visit(rootId, null, 0, initialState(v0), vars, BRANCH, 1, 1, null, [])
+  visit(rootId, null, 0, initialState(v0), vars, BRANCH, 1, 1, null, [], 1, 1)
   return { rootId, nodes, steps: STEPS, labels, horizon }
 }
 
@@ -348,4 +364,139 @@ export function outcomes(tree, id) {
   for (const l of leaves) share[l.archetype] += l.p / base
   const likely = [...leaves].sort((a, b) => b.p - a.p).slice(0, 3)
   return { count: leaves.length, share, likely }
+}
+
+// ---------- Monte Carlo ----------
+// The tree shows representative realities. The odds come from here: thousands
+// of full timelines from a node, each step drawing one event from every
+// possible event by its true weight. Uses the variables in force at that node.
+
+const Z90 = 1.645
+
+export function simulate(tree, nodeId, seed, runs = 2000) {
+  const start = tree.nodes[nodeId]
+  const steps = tree.steps
+  const last = steps.length - 1
+  const counts = Object.fromEntries(ARCHETYPE_ORDER.map((a) => [a, 0]))
+  const ends = []
+  if (start.depth === last) {
+    counts[start.archetype] = runs
+    for (let k = 0; k < runs; k++) ends.push(start.state.wealth)
+  } else {
+    const v = normalise(start.vars)
+    const r = rngFor(seed, `mc:${nodeId}:${runs}`)
+    const noop = () => {}
+    for (let k = 0; k < runs; k++) {
+      const s = { ...start.state }
+      for (let d = start.depth + 1; d <= last; d++) {
+        const t = steps[d]
+        const pool = eventWeights(v, s, t)
+        let roll = r() * pool.reduce((a, x) => a + x.w, 0)
+        let i = 0
+        while (i < pool.length - 1 && roll > pool[i].w) roll -= pool[i++].w
+        drift(s, v, t - steps[d - 1], t)
+        pool[i].e.apply(s, v, r, noop)
+        rules(s, v, t, r, noop)
+        settle(s)
+      }
+      counts[archetypeOf(s, steps[last])] += 1
+      ends.push(s.wealth)
+    }
+  }
+  ends.sort((a, b) => a - b)
+  const q = (f) => ends[Math.min(ends.length - 1, Math.floor(f * ends.length))]
+  const share = {}
+  for (const a of ARCHETYPE_ORDER) {
+    const p = counts[a] / runs
+    const half = Z90 * Math.sqrt((p * (1 - p)) / runs)
+    share[a] = { p, lo: Math.max(0, p - half), hi: Math.min(1, p + half) }
+  }
+  return { runs, share, wealth: { p10: q(0.1), p50: q(0.5), p90: q(0.9) } }
+}
+
+// ---------- causal web ----------
+// What drives what, measured from the engine itself rather than drawn by hand:
+// variable -> event (how much nudging the variable shifts that event's odds),
+// event -> state (what the event does), state -> archetype (how outcomes are
+// classified), plus the delayed traps. Signs: +1 raises, -1 lowers.
+
+const STATE_NODES = [
+  ['wealth', 'Wealth'], ['stress', 'Stress'], ['energy', 'Energy'], ['fulfil', 'Fulfilment'], ['runway', 'Runway'],
+]
+const TRAPS = [
+  { id: 'trap-sprint', label: 'Sprint fracture', from: [['speed', 1], ['energy', -1]], to: [['wealth', -1], ['stress', 1]],
+    active: (v) => v.speed > 0.7 && v.energy < 0.4 },
+  { id: 'trap-gate', label: 'Gatekeeper squeeze', from: [['platform', 1], ['edge', 1]], to: [['wealth', -1]],
+    active: (v) => v.platform > 0.7 && v.edge > 0.6 },
+  { id: 'trap-lone', label: 'Lone-wolf ceiling', from: [['risk', 1], ['social', -1]], to: [['fulfil', -1]],
+    active: (v) => v.risk > 0.75 && v.social < 0.3 },
+  { id: 'trap-runway', label: 'Forced compromise', from: [['runway', -1]], to: [['fulfil', -1], ['stress', 1]],
+    active: (v) => v.runway < 0.25 },
+]
+
+export function causalWeb(vars, horizon, varDefs) {
+  const v = normalise(vars)
+  const t = horizon * 0.2
+  const base = initialState(v)
+  const shares = (vv) => {
+    const pool = eventWeights(vv, base, t)
+    const all = pool.reduce((a, x) => a + x.w, 0)
+    return Object.fromEntries(pool.map(({ e, w }) => [e.id, w / all]))
+  }
+  const now = shares(v)
+  const nodes = []
+  const links = []
+
+  for (const d of varDefs) {
+    let delta
+    if (d.kind === 'choice') {
+      // Compare the chosen option with the average of all options.
+      const per = d.options.map(([opt]) => shares({ ...v, [d.key]: opt }))
+      delta = (id) => (now[id] ?? 0) - per.reduce((a, x) => a + (x[id] ?? 0), 0) / per.length
+    } else {
+      const up = shares({ ...v, [d.key]: Math.min(1, v[d.key] + 0.15) })
+      const dn = shares({ ...v, [d.key]: Math.max(0, v[d.key] - 0.15) })
+      delta = (id) => (up[id] ?? 0) - (dn[id] ?? 0)
+    }
+    const label = d.kind === 'choice' ? `${d.label}: ${d.options.find(([o]) => o === vars[d.key])?.[1] ?? ''}` : d.label
+    nodes.push({ id: `var-${d.key}`, kind: 'variable', label, level: 0 })
+    for (const e of EVENTS) {
+      const dv = delta(e.id)
+      if (Math.abs(dv) >= 0.02) links.push({ source: `var-${d.key}`, target: `ev-${e.id}`, sign: Math.sign(dv), strength: Math.abs(dv) })
+    }
+  }
+
+  for (const e of EVENTS) {
+    const s = { ...base }
+    e.apply(s, v, () => 0.5, () => {})
+    const eff = {
+      wealth: Math.log(s.wealth / base.wealth) / 0.08,
+      stress: (s.stress - base.stress) / 4,
+      energy: (s.energy - base.energy) / 4,
+      fulfil: (s.fulfil - base.fulfil) / 4,
+      runway: (s.runway - base.runway) / 3,
+    }
+    nodes.push({ id: `ev-${e.id}`, kind: 'event', label: e.label, level: 1, weight: now[e.id] ?? 0 })
+    for (const [k] of STATE_NODES) {
+      if (Math.abs(eff[k]) >= 1.5) links.push({ source: `ev-${e.id}`, target: `st-${k}`, sign: Math.sign(eff[k]), strength: Math.min(0.2, Math.abs(eff[k]) * 0.03) })
+    }
+    if (e.id === 'pivot') links.push({ source: 'ev-pivot', target: 'ar-pivot', sign: 1, strength: 0.12 })
+  }
+
+  for (const tr of TRAPS) {
+    nodes.push({ id: tr.id, kind: 'trap', label: tr.label, level: 1, active: tr.active(v) })
+    for (const [k, sign] of tr.from) links.push({ source: `var-${k}`, target: tr.id, sign, strength: 0.08, trap: true })
+    for (const [k, sign] of tr.to) links.push({ source: tr.id, target: `st-${k}`, sign, strength: 0.08, trap: true })
+  }
+
+  for (const [k, label] of STATE_NODES) nodes.push({ id: `st-${k}`, kind: 'state', label, level: 2 })
+  for (const a of ARCHETYPE_ORDER) nodes.push({ id: `ar-${a}`, kind: 'archetype', label: ARCHETYPES[a].name, archetype: a, level: 3 })
+  ;[
+    ['wealth', 'breakout', 1], ['wealth', 'steady', 1], ['wealth', 'stall', -1],
+    ['stress', 'collapse', 1], ['energy', 'collapse', -1], ['fulfil', 'freedom', 1], ['stress', 'freedom', -1],
+  ].forEach(([st, ar, sign]) => links.push({ source: `st-${st}`, target: `ar-${ar}`, sign, strength: 0.12 }))
+
+  // Drop events nothing points to in this scenario, to keep the web readable.
+  const used = new Set(links.map((l) => l.target).concat(links.map((l) => l.source)))
+  return { nodes: nodes.filter((n) => used.has(n.id)), links }
 }

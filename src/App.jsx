@@ -8,12 +8,27 @@ import {
   ARCHETYPE_ORDER,
   HORIZON,
   horizonLabel,
+  causalWeb,
   grow,
   outcomes,
   pathTo,
+  simulate,
   subtreeIds,
 } from './engine.js'
-import { GROUPS, defaultVars } from './variables.js'
+import { ALL_VARS, GROUPS, defaultVars } from './variables.js'
+import {
+  BG,
+  WEB_COLORS,
+  X,
+  Y,
+  Z_MODES,
+  buildTreeView,
+  coneObject,
+  coneStats,
+  dim,
+  webNeighbourhood,
+  webNodeColor,
+} from './views.js'
 
 const STORAGE_KEY = '1000-realities:v1'
 const LAYOUT_KEY = '1000-realities:layout:v1'
@@ -32,18 +47,13 @@ function loadLayout() {
   return { leftW: LEFT.def, rightW: RIGHT.def, showLeft: true, showRight: true }
 }
 
-// ---------- where a reality sits in space ----------
-// X: time · Y: material upside (log scale) · Z: fulfilment or stress load
-const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x))
-// Time is spread on a log scale across the same width whatever the horizon.
-const X = (t, h) => (Math.log2(1 + (t * 10) / h) / Math.log2(11)) * 270 - 135
-const Y = (w) => clamp(Math.log10(w), -1.6, 2.2) * 78
-const Z = (s, mode) => ((mode === 'stress' ? s.stress : s.fulfil) - 50) * 2.2
-const jitter = (id, k) => {
-  let h = k
-  for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) | 0
-  return ((h % 1000) / 1000) * 6
-}
+const VIEWS = [
+  ['strands', 'Strands', 'Similar realities bundled into one strand per archetype per step'],
+  ['all', 'Every reality', 'All realities, faded by how unlikely they are'],
+  ['cone', 'Cone', 'Cone of plausibility: best, most likely and worst cases over time'],
+  ['web', 'Causal web', 'What drives what: variables, events, traps and outcomes'],
+]
+const ANIM_MS = 450
 
 const pct = (p) => (p >= 0.1 ? `${(p * 100).toFixed(0)}%` : p >= 0.001 ? `${(p * 100).toFixed(1)}%` : `${(p * 100).toFixed(2)}%`)
 const oneIn = (p) => (p > 0.5 ? 'more likely than not' : `about 1 in ${Math.round(1 / p).toLocaleString()}`)
@@ -52,11 +62,11 @@ const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
 function loadSaved() {
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY))
-    if (saved?.vars) return { vars: { ...defaultVars(), ...saved.vars }, seed: saved.seed ?? 1, forks: saved.forks ?? {}, zMode: saved.zMode ?? 'fulfil', horizon: saved.horizon ?? HORIZON.def }
+    if (saved?.vars) return { vars: { ...defaultVars(), ...saved.vars }, seed: saved.seed ?? 1, forks: saved.forks ?? {}, zMode: saved.zMode ?? 'fulfil', horizon: saved.horizon ?? HORIZON.def, view: saved.view ?? 'strands' }
   } catch {
     /* start fresh */
   }
-  return { vars: defaultVars(), seed: 1, forks: {}, zMode: 'fulfil', horizon: HORIZON.def }
+  return { vars: defaultVars(), seed: 1, forks: {}, zMode: 'fulfil', horizon: HORIZON.def, view: 'strands' }
 }
 
 // If a node vanished (say a what-if was removed), fall back to its nearest surviving ancestor.
@@ -72,7 +82,9 @@ export default function App() {
   const [seed, setSeed] = useState(initial.seed)
   const [zMode, setZMode] = useState(initial.zMode)
   const [horizon, setHorizon] = useState(initial.horizon)
-  // What the simulation actually uses: settles 200 ms after the last slider move.
+  const [view, setView] = useState(initial.view)
+  const [webFocus, setWebFocus] = useState(null)
+  // What the simulation actually uses: follows the sliders after a brief pause.
   const [committed, setCommitted] = useState({ vars: initial.vars, forks: initial.forks, horizon: initial.horizon })
   const [focusId, setFocusId] = useState('r')
   const [selectedId, setSelectedId] = useState('r')
@@ -88,13 +100,13 @@ export default function App() {
   const fitOnStop = useRef(true)
 
   useEffect(() => {
-    const id = setTimeout(() => setCommitted({ vars, forks, horizon }), 200)
+    const id = setTimeout(() => setCommitted({ vars, forks, horizon }), 60)
     return () => clearTimeout(id)
   }, [vars, forks, horizon])
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ vars, forks, seed, zMode, horizon }))
-  }, [vars, forks, seed, zMode, horizon])
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ vars, forks, seed, zMode, horizon, view }))
+  }, [vars, forks, seed, zMode, horizon, view])
 
   useEffect(() => {
     localStorage.setItem(LAYOUT_KEY, JSON.stringify({ leftW, rightW, showLeft: showVars, showRight: showDetails }))
@@ -129,38 +141,101 @@ export default function App() {
     return ids.filter((id) => !(id.startsWith(prefix) && tree.nodes[id].depth > sprout.depth))
   }, [tree, focus, sprout])
 
-  const pathSet = useMemo(() => new Set(pathTo(tree, selected)), [tree, selected])
+  // ---------- what the map draws ----------
 
+  const treeData = useMemo(() => {
+    if (view === 'web') return null
+    return buildTreeView({ tree, ids: visibleIds, focus, selected, zMode, mode: view })
+  }, [tree, visibleIds, focus, selected, zMode, view])
+
+  const web = useMemo(() => {
+    const w = causalWeb(committed.vars, committed.horizon, ALL_VARS)
+    return { nodes: w.nodes.map((n) => ({ ...n })), links: w.links.map((l) => ({ ...l })) }
+  }, [committed])
+  const webLit = useMemo(() => (webFocus && web.nodes.some((n) => n.id === webFocus) ? webNeighbourhood(web, webFocus) : null), [web, webFocus])
+
+  // Live morphing: each node glides from where it was to where it now belongs.
+  const prevPos = useRef(new Map())
   const graphData = useMemo(() => {
-    const nodes = visibleIds.map((id) => {
-      const n = tree.nodes[id]
-      const x = X(n.t, tree.horizon)
-      const y = Y(n.state.wealth) + jitter(id, 7) - 3
-      const z = Z(n.state, zMode) + jitter(id, 13) - 3
-      return { id, n, x, y, z, fx: x, fy: y, fz: z }
+    if (view === 'web') return web
+    const nodes = treeData.nodes.map((nd) => {
+      const o = { ...nd, fx: nd.x, fy: nd.y, fz: nd.z, tx: nd.x, ty: nd.y, tz: nd.z }
+      const prev = prevPos.current.get(nd.id)
+      if (prev && (prev.x !== nd.x || prev.y !== nd.y || prev.z !== nd.z)) {
+        o.from = prev
+        o.x = o.fx = prev.x
+        o.y = o.fy = prev.y
+        o.z = o.fz = prev.z
+      }
+      return o
     })
-    const shown = new Set(visibleIds)
-    const links = visibleIds
-      .filter((id) => tree.nodes[id].parent && shown.has(tree.nodes[id].parent))
-      .map((id) => {
-        const n = tree.nodes[id]
-        return { source: n.parent, target: id, p: n.p, arche: n.archetype, onPath: pathSet.has(id) }
-      })
-    return { nodes, links }
-  }, [tree, visibleIds, zMode, pathSet])
+    return { nodes, links: treeData.links }
+  }, [view, web, treeData])
 
-  // Glow: a bloom pass makes the archetype colours burn.
+  useEffect(() => {
+    if (view === 'web') return
+    const moving = graphData.nodes.filter((n) => n.from)
+    graphData.nodes.forEach((n) => prevPos.current.set(n.id, { x: n.tx, y: n.ty, z: n.tz }))
+    if (!moving.length) return
+    let raf
+    const t0 = performance.now()
+    const step = (now) => {
+      const k = Math.min(1, (now - t0) / ANIM_MS)
+      const e = 1 - (1 - k) ** 3
+      for (const n of moving) {
+        n.fx = n.from.x + (n.tx - n.from.x) * e
+        n.fy = n.from.y + (n.ty - n.from.y) * e
+        n.fz = n.from.z + (n.tz - n.from.z) * e
+      }
+      if (k < 1) raf = requestAnimationFrame(step)
+    }
+    raf = requestAnimationFrame(step)
+    return () => cancelAnimationFrame(raf)
+  }, [graphData, view])
+
+  // Switching view: refit the camera once the new layout settles.
+  useEffect(() => {
+    fitOnStop.current = true
+  }, [view])
+
+  // The cone of plausibility, drawn into the scene in Cone view.
+  const cone = useMemo(() => (view === 'cone' ? coneStats({ tree, ids: visibleIds, zMode }) : null), [view, tree, visibleIds, zMode])
+  useEffect(() => {
+    const fg = fgRef.current
+    if (!fg || !cone) return
+    const { group, lines } = coneObject(cone)
+    lines.forEach((l) => {
+      const s = new SpriteText(l.label)
+      s.textHeight = 4.5
+      s.color = `#${new THREE.Color(l.color).getHexString()}`
+      s.position.set(l.at.x + 30, l.at.y, l.at.z)
+      group.add(s)
+    })
+    const scene = fg.scene()
+    scene.add(group)
+    return () => scene.remove(group)
+  }, [cone])
+
+  // Glow: a bloom pass makes the archetype colours burn. The causal web is a
+  // reading view full of labels, so it glows more softly.
+  const bloom = useRef(null)
   useEffect(() => {
     const fg = fgRef.current
     if (!fg || fg.__bloom) return
     fg.__bloom = true
-    fg.postProcessingComposer().addPass(new UnrealBloomPass(new THREE.Vector2(512, 512), 0.75, 0.4, 0.35))
+    bloom.current = new UnrealBloomPass(new THREE.Vector2(512, 512), 0.75, 0.4, 0.35)
+    fg.postProcessingComposer().addPass(bloom.current)
   }, [])
+  useEffect(() => {
+    if (!bloom.current) return
+    bloom.current.strength = view === 'web' ? 0.22 : 0.75
+    bloom.current.threshold = view === 'web' ? 0.6 : 0.35
+  }, [view])
 
   // Axes and their labels, drawn into the scene.
   useEffect(() => {
     const fg = fgRef.current
-    if (!fg) return
+    if (!fg || view === 'web') return
     const group = new THREE.Group()
     const mat = new THREE.LineBasicMaterial({ color: 0x39425c, transparent: true, opacity: 0.8 })
     const line = (a, b) => group.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([a, b]), mat))
@@ -189,11 +264,11 @@ export default function App() {
     })
     label('Material upside ↑', V(x0, Y(150) + 10, z0), 5, '#aab3c5')
     line(V(x0, y0, z0), V(x0, y0, 120))
-    label(zMode === 'stress' ? 'Stress load →' : 'Fulfilment & autonomy →', V(x0, y0 - 7, 132), 5, '#aab3c5')
+    label(Z_MODES[zMode].axis, V(x0, y0 - 7, 132), 5, '#aab3c5')
     const scene = fg.scene()
     scene.add(group)
     return () => scene.remove(group)
-  }, [zMode, tree.horizon, tree.steps, tree.labels])
+  }, [zMode, view, tree.horizon, tree.steps, tree.labels])
 
   // ---------- actions ----------
 
@@ -210,11 +285,20 @@ export default function App() {
 
   const onNodeClick = useCallback(
     (g) => {
+      if (view === 'web') {
+        setWebFocus((f) => (f === g.id ? null : g.id))
+        return
+      }
+      // A strand: select its most likely reality, so its story shows on the right.
+      if (g.kind === 'bundle') {
+        setSelectedId(g.b.top.id)
+        return
+      }
       const n = g.n
       if (n.id === selected && n.id !== focus && n.children.length) drillTo(n.id)
       else setSelectedId(n.id)
     },
-    [selected, focus, drillTo]
+    [selected, focus, drillTo, view]
   )
 
   useEffect(() => {
@@ -266,32 +350,76 @@ export default function App() {
 
   const nodeThreeObject = useCallback(
     (g) => {
+      const sprite = (text, h, color, bg) => {
+        const sp = new SpriteText(text)
+        sp.textHeight = h
+        sp.color = color
+        sp.backgroundColor = bg ?? false
+        sp.padding = 2
+        sp.borderRadius = 3
+        return sp
+      }
+      if (view === 'web') {
+        const lit = !webLit || webLit.has(g.id)
+        const sp = sprite(g.label, g.kind === 'variable' || g.kind === 'archetype' ? 4.5 : 3.6, lit ? '#c9d0de' : '#2f3548')
+        sp.position.y = 6
+        return sp
+      }
+      if (g.kind === 'bundle') {
+        // Name the strands where they end, at the horizon.
+        if (g.b.depth !== tree.steps.length - 1) return null
+        const sp = sprite(`${ARCHETYPES[g.b.archetype].name} · ${Math.round(g.b.share * 100)}%`, 4.2, dim(ARCHETYPES[g.b.archetype].color, Math.max(0.6, g.bright)))
+        sp.position.x = 34
+        sp.position.y = g.labelDy ?? 0
+        return sp
+      }
       const n = g.n
       const isSel = n.id === selected
       const isFocus = n.id === focus
       if (!isSel && !isFocus && !n.forked) return null
       const text = n.forked && !isSel && !isFocus ? '◆ what-if' : n.depth === 0 ? 'Now' : `${tree.labels[n.depth]} · ${n.event.label}`
-      const s = new SpriteText(text)
-      s.textHeight = isSel ? 5 : 4
-      s.color = isSel ? '#ffffff' : n.forked ? '#e3c8ff' : '#c9d0de'
-      s.backgroundColor = isSel ? 'rgba(20,24,38,0.85)' : false
-      s.padding = 2
-      s.borderRadius = 3
-      s.position.y = 9
-      return s
+      const sp = sprite(text, isSel ? 5 : 4, isSel ? '#ffffff' : n.forked ? '#e3c8ff' : '#c9d0de', isSel ? 'rgba(20,24,38,0.85)' : null)
+      sp.position.y = 9
+      return sp
     },
-    [selected, focus, tree]
+    [selected, focus, tree, view, webLit]
   )
 
-  const nodeLabel = useCallback((g) => {
-    const n = g.n
-    const a = ARCHETYPES[n.archetype]
-    if (n.depth === 0) return '<b>Now</b><br>Where every reality begins'
-    return `<div class="tip"><b>${esc(tree.labels[n.depth])}</b> · ${esc(n.event.label)}<br>
-      <span style="color:${a.color}">● ${esc(a.name)}</span><br>
-      Wealth ×${n.state.wealth.toFixed(1)} · Fulfilment ${n.state.fulfil.toFixed(0)} · Stress ${n.state.stress.toFixed(0)}<br>
-      Weight ${pct(n.p)}${n.notes.length ? `<br><span style="color:#ff8a95">⚠ ${esc(n.notes[0].label)}</span>` : ''}</div>`
-  }, [tree])
+  const nodeLabel = useCallback(
+    (g) => {
+      if (view === 'web') {
+        const what = {
+          variable: 'A variable you set. Green links raise an event\'s odds; red links lower them.',
+          event: `An event. ${Math.round((g.weight ?? 0) * 100)}% chance at a typical step in this scenario.`,
+          trap: g.active ? 'A delayed trap, ACTIVE with your current settings.' : 'A delayed trap, not active with your current settings.',
+          state: 'A state that events push up or down.',
+          archetype: 'An outcome archetype.',
+        }[g.kind]
+        return `<div class="tip"><b>${esc(g.label)}</b><br>${esc(what)}<br><span style="color:#7f8aa3">Click to trace what it drives and what drives it</span></div>`
+      }
+      if (g.kind === 'bundle') {
+        const a = ARCHETYPES[g.b.archetype]
+        return `<div class="tip"><b style="color:${a.color}">${esc(a.name)}</b> at ${esc(tree.labels[g.b.depth])}<br>
+          ${g.b.count.toLocaleString()} realities · ${pct(g.b.share)} of this map<br>
+          <span style="color:#7f8aa3">Click to see its most likely reality</span></div>`
+      }
+      const n = g.n
+      const a = ARCHETYPES[n.archetype]
+      if (n.depth === 0) return '<b>Now</b><br>Where every reality begins'
+      return `<div class="tip"><b>${esc(tree.labels[n.depth])}</b> · ${esc(n.event.label)}<br>
+        <span style="color:${a.color}">● ${esc(a.name)}</span><br>
+        Wealth ×${n.state.wealth.toFixed(1)} · Fulfilment ${n.state.fulfil.toFixed(0)} · Stress ${n.state.stress.toFixed(0)}<br>
+        This step: ${pct(n.stepP)} likely${n.notes.length ? `<br><span style="color:#ff8a95">⚠ ${esc(n.notes[0].label)}</span>` : ''}</div>`
+    },
+    [tree, view]
+  )
+
+  const webNodeColorFn = useCallback((g) => (webLit && !webLit.has(g.id) ? dim(webNodeColor(g), 0.15) : webNodeColor(g)), [webLit])
+  const webLinkLit = (l) => !webLit || (webLit.has(l.source.id ?? l.source) && webLit.has(l.target.id ?? l.target))
+  const webLinkColor = (l) => {
+    const c = l.trap ? WEB_COLORS.trapLink : l.sign > 0 ? WEB_COLORS.up : WEB_COLORS.down
+    return webLinkLit(l) ? c : dim(c, 0.12)
+  }
 
   // Panel widths actually used: never squeeze the map below MIN_MAP.
   const lw = showVars ? Math.min(leftW, Math.max(LEFT.min, size.w - MIN_MAP - (showDetails ? RIGHT.min : 0))) : 0
@@ -345,29 +473,42 @@ export default function App() {
           width={graphW}
           height={size.h}
           graphData={graphData}
-          backgroundColor="#05070d"
+          backgroundColor={BG}
           showNavInfo={false}
           nodeId="id"
           nodeLabel={nodeLabel}
-          nodeVal={(g) => (g.n.depth === 0 ? 4 : g.id === selected ? 6 : 0.5 + Math.min(5, Math.sqrt(g.n.p * 1024) * 0.9))}
+          nodeVal={(g) => (view === 'web' ? (g.kind === 'event' ? 1 + (g.weight ?? 0) * 60 : 3) : g.val)}
           nodeRelSize={2.4}
-          nodeColor={(g) => ARCHETYPES[g.n.archetype].color}
+          nodeColor={view === 'web' ? webNodeColorFn : (g) => g.color}
           nodeOpacity={0.95}
-          nodeResolution={10}
+          nodeResolution={12}
           nodeThreeObject={nodeThreeObject}
           nodeThreeObjectExtend
-          linkColor={(l) => (l.onPath ? '#ffffff' : ARCHETYPES[l.arche].color)}
-          linkOpacity={0.4}
-          linkWidth={(l) => (l.onPath ? 1.6 : clamp(Math.sqrt(l.p * 1024) * 0.35, 0.1, 2.6))}
-          linkResolution={4}
-          enableNodeDrag={false}
+          linkColor={view === 'web' ? webLinkColor : (l) => l.color}
+          linkOpacity={view === 'web' ? 0.6 : 0.55}
+          linkWidth={view === 'web' ? (l) => Math.min(3, 0.3 + l.strength * 14) : (l) => l.width}
+          linkResolution={5}
+          linkDirectionalParticles={view === 'web' ? (l) => (webLinkLit(l) && webLit ? 2 : 0) : 0}
+          linkDirectionalParticleWidth={1.4}
+          dagMode={view === 'web' ? 'lr' : undefined}
+          dagLevelDistance={view === 'web' ? 85 : undefined}
+          enableNodeDrag={view === 'web'}
           onNodeClick={onNodeClick}
-          onBackgroundClick={() => setSelectedId(focus)}
-          d3AlphaDecay={0.2}
-          cooldownTicks={10}
+          onBackgroundClick={() => (view === 'web' ? setWebFocus(null) : setSelectedId(focus))}
+          d3AlphaDecay={view === 'web' ? 0.03 : 0.05}
+          cooldownTicks={Infinity}
+          cooldownTime={view === 'web' ? 4000 : 1200}
           onEngineStop={() => {
-            if (fitOnStop.current) {
-              fitOnStop.current = false
+            if (!fitOnStop.current) return
+            fitOnStop.current = false
+            if (view === 'cone' && cone?.length > 1) {
+              // Frame the cone itself, not just the few nodes drawn over it.
+              const xs = cone.map((c) => c.x)
+              const cx = (Math.min(...xs) + Math.max(...xs)) / 2
+              const span = Math.max(...xs) - Math.min(...xs)
+              const cy = (Math.min(...cone.map((c) => c.y10)) + Math.max(...cone.map((c) => c.y90))) / 2
+              fgRef.current?.cameraPosition({ x: cx - span * 0.15, y: cy + span * 0.25, z: span * 1.35 + 60 }, { x: cx, y: cy, z: 0 }, 700)
+            } else {
               fgRef.current?.zoomToFit(700, 30)
             }
           }}
@@ -394,14 +535,25 @@ export default function App() {
             ))}
           </nav>
           <div className="toggles">
-            <div className="seg" role="group" aria-label="Depth axis shows">
-              <button className={zMode === 'fulfil' ? 'on' : ''} onClick={() => setZMode('fulfil')}>
-                Fulfilment
-              </button>
-              <button className={zMode === 'stress' ? 'on' : ''} onClick={() => setZMode('stress')}>
-                Stress
-              </button>
+            <div className="seg" role="group" aria-label="View">
+              {VIEWS.map(([key, name, help]) => (
+                <button key={key} className={view === key ? 'on' : ''} title={help} onClick={() => setView(key)}>
+                  {name}
+                </button>
+              ))}
             </div>
+            {view !== 'web' && (
+              <label className="chip select" title="What the depth axis shows">
+                Depth:
+                <select value={zMode} onChange={(e) => setZMode(e.target.value)}>
+                  {Object.entries(Z_MODES).map(([key, z]) => (
+                    <option key={key} value={key}>
+                      {z.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             <button className="chip" onClick={reroll} title="Same variables, different luck">
               ↻ Reroll fate · world #{seed}
             </button>
@@ -416,20 +568,46 @@ export default function App() {
           </div>
         </header>
 
-        <div className="legend">
-          {ARCHETYPE_ORDER.map((a) => (
-            <span key={a}>
-              <i style={{ background: ARCHETYPES[a].color, boxShadow: `0 0 8px ${ARCHETYPES[a].color}` }} />
-              {ARCHETYPES[a].name}
+        {view === 'web' ? (
+          <div className="legend">
+            {[
+              [WEB_COLORS.variable, 'Your variables'],
+              [WEB_COLORS.event, 'Events (size = odds)'],
+              [WEB_COLORS.trap, 'Delayed traps (bright = active)'],
+              [WEB_COLORS.state, 'States'],
+            ].map(([c, t]) => (
+              <span key={t}>
+                <i style={{ background: c, boxShadow: `0 0 8px ${c}` }} />
+                {t}
+              </span>
+            ))}
+            <span className="hint">
+              Green link = raises · red = lowers · purple = trap · click a node to trace its ripple effects
             </span>
-          ))}
-          <span className="hint">Branch thickness = probability · click twice to drill in · Esc to go up</span>
-        </div>
+          </div>
+        ) : (
+          <div className="legend">
+            {ARCHETYPE_ORDER.map((a) => (
+              <span key={a}>
+                <i style={{ background: ARCHETYPES[a].color, boxShadow: `0 0 8px ${ARCHETYPES[a].color}` }} />
+                {ARCHETYPES[a].name}
+              </span>
+            ))}
+            <span className="hint">
+              {view === 'strands'
+                ? 'Strand thickness = share of realities · white = the selected reality · click a strand to see its most likely reality'
+                : view === 'cone'
+                  ? 'The cone holds the middle 80% of realities at each step · gold = best case, blue = most likely, red = worst case'
+                  : 'Brightness and thickness = probability · click twice to drill in · Esc to go up'}
+            </span>
+          </div>
+        )}
       </main>
 
       {showDetails ? (
       <RealityPanel
         onHide={() => setShowDetails(false)}
+        seed={seed}
         tree={tree}
         nodeId={selected}
         focusId={focus}
@@ -625,12 +803,17 @@ function Splitter({ side, at, width, limits, onResize, onReset }) {
   )
 }
 
-function RealityPanel({ tree, nodeId, focusId, onSelect, onDrill, onUp, onFork, onEditFork, onRemoveFork, onHide }) {
+function RealityPanel({ tree, seed, nodeId, focusId, onSelect, onDrill, onUp, onFork, onEditFork, onRemoveFork, onHide }) {
   const n = tree.nodes[nodeId]
   const a = ARCHETYPES[n.archetype]
   const story = pathTo(tree, nodeId).slice(1).map((id) => tree.nodes[id])
-  const out = outcomes(tree, n.children.length ? nodeId : focusId)
   const isLeaf = n.children.length === 0
+  const out = outcomes(tree, isLeaf ? focusId : nodeId)
+  // Odds come from Monte Carlo: thousands of full timelines from this point.
+  const [bigRun, setBigRun] = useState(false)
+  useEffect(() => setBigRun(false), [nodeId, tree])
+  const mcFrom = isLeaf ? focusId : nodeId
+  const mc = useMemo(() => simulate(tree, mcFrom, seed, bigRun ? 10000 : 2000), [tree, mcFrom, seed, bigRun])
 
   return (
     <aside className="panel right">
@@ -646,7 +829,7 @@ function RealityPanel({ tree, nodeId, focusId, onSelect, onDrill, onUp, onFork, 
       <h2>{n.depth === 0 ? 'Now' : `${tree.labels[n.depth]}: ${n.event.label}`}</h2>
       {n.depth > 0 && (
         <p className="muted">
-          Weight {pct(n.p)} of all realities ({oneIn(n.p)})
+          This exact path: {oneIn(n.pathP)} · this step: {pct(n.stepP)} likely
         </p>
       )}
 
@@ -710,22 +893,32 @@ function RealityPanel({ tree, nodeId, focusId, onSelect, onDrill, onUp, onFork, 
       <blockquote>{a.reflection}</blockquote>
 
       <section>
-        <h3>
-          Where {out.count.toLocaleString()} realities land at {horizonLabel(tree.horizon)}
-          {n.children.length ? ' from here' : ' in this view'}
-        </h3>
+        <h3>Odds at {horizonLabel(tree.horizon)}{isLeaf ? ' in this view' : ' from here'}</h3>
+        <p className="muted small">
+          Monte Carlo: {mc.runs.toLocaleString()} simulated futures. Ranges are 90% confidence.
+        </p>
         <div className="dist">
           {ARCHETYPE_ORDER.map((k) => (
-            <div key={k} className="dist-row">
+            <div key={k} className="dist-row" title={`${pct(mc.share[k].lo)} to ${pct(mc.share[k].hi)}`}>
               <span className="dist-name">{ARCHETYPES[k].name}</span>
               <span className="dist-bar">
-                <i style={{ width: `${out.share[k] * 100}%`, background: ARCHETYPES[k].color }} />
+                <i style={{ width: `${mc.share[k].p * 100}%`, background: ARCHETYPES[k].color }} />
+                <b style={{ left: `${mc.share[k].lo * 100}%`, width: `${(mc.share[k].hi - mc.share[k].lo) * 100}%` }} />
               </span>
-              <span className="dist-val">{pct(out.share[k])}</span>
+              <span className="dist-val">{pct(mc.share[k].p)}</span>
             </div>
           ))}
         </div>
-        <h3>Most likely endings</h3>
+        <p className="muted small">
+          Wealth at the horizon: ×{mc.wealth.p10.toFixed(1)} (bottom 10%) · ×{mc.wealth.p50.toFixed(1)} (median) · ×
+          {mc.wealth.p90.toFixed(1)} (top 10%)
+        </p>
+        {!bigRun && (
+          <button className="link" onClick={() => setBigRun(true)}>
+            Run 10,000 for tighter ranges
+          </button>
+        )}
+        <h3>Most likely endings on the map ({out.count.toLocaleString()} realities)</h3>
         <ul className="likely">
           {out.likely.map((l) => (
             <li key={l.id}>
