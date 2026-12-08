@@ -1,7 +1,7 @@
 # 1000 Realities
 
 A scenario-modelling tool and philosophical game. Set the variables of a modern life
-or venture, and watch about 1,000 ten-year realities grow as a 3D tree you can drill into.
+or venture, and watch about 1,000 realities grow over the horizon you choose, as a 3D tree you can drill into.
 
 ## How it works
 
