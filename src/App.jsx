@@ -69,6 +69,20 @@ const VIEWS = [
   ['web', 'Causal web', 'What drives what: variables, events, traps and outcomes', 'Diagrams'],
 ]
 const VIEW_KEYS = VIEWS.map(([k]) => k)
+// Labels that sit in the glowing scene: scale a colour down until its brightness is just
+// under the bloom threshold, so every hue reads crisply instead of smearing (yellow and
+// white would otherwise blow out while blue stays sharp).
+const glowCache = new Map()
+function underGlow(hex, target = 0.33) {
+  const k = hex + target
+  if (!glowCache.has(k)) {
+    const c = new THREE.Color(hex)
+    const lum = 0.299 * c.r + 0.587 * c.g + 0.114 * c.b
+    if (lum > target) c.multiplyScalar(target / lum)
+    glowCache.set(k, `#${c.getHexString()}`)
+  }
+  return glowCache.get(k)
+}
 // Each variable section has its own colour for its switches, sliders and choices.
 // Scenario types name their sections differently, so each name maps to the section it plays.
 const EMERALD = '#22c55e', LIME = '#84d94c', AZURE = '#3b82f6', SKY = '#5aa9ff', SAGE = '#5fbf8f'
@@ -539,7 +553,17 @@ export default function App() {
         return grp
       }
       if (g.kind === 'cluster') {
-        const sp = sprite(g.label, 5, dim(ARCHETYPES[g.archetype].color, 0.9))
+        // A dark pill behind the name keeps it readable under the bloom; the text sits
+        // just under the glow threshold so it reads as a soft halo, not a smear.
+        const c = ARCHETYPES[g.archetype].color
+        const sp = sprite(g.label, 6.5, underGlow(c), 'rgba(6,9,18,0.85)')
+        sp.fontWeight = '600'
+        sp.padding = 3
+        sp.borderWidth = 0.5
+        sp.borderRadius = 4
+        sp.borderColor = underGlow(c, 0.22)
+        sp.material.depthTest = false
+        sp.renderOrder = 10
         sp.position.y = g.labelY
         return sp
       }
@@ -584,8 +608,15 @@ export default function App() {
       }
       if (!isSel && !isFocus && !n.forked) return null
       const text = n.forked && !isSel && !isFocus ? '◆ what-if' : n.depth === 0 ? 'Now' : `${tree.labels[n.depth]} · ${n.event.label}`
-      const sp = sprite(text, isSel ? 5 : 4, isSel ? '#ffffff' : n.forked ? '#e3c8ff' : '#c9d0de', isSel ? 'rgba(20,24,38,0.85)' : null)
-      sp.position.y = 9
+      const sp = sprite(text, isSel ? 5 : 4, isSel ? underGlow('#ffffff') : n.forked ? '#e3c8ff' : '#c9d0de', isSel ? 'rgba(6,9,18,0.88)' : null)
+      // Lift the selected label clear of its glowing star and draw it on top, so the bloom doesn't swallow it.
+      if (isSel) {
+        sp.padding = 3
+        sp.borderRadius = 4
+        sp.material.depthTest = false
+        sp.renderOrder = 10
+      }
+      sp.position.y = isSel ? 13 : 9
       return sp
     },
     [selected, focus, tree, view, webLit, pivotId]
