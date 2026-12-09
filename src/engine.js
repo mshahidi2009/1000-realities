@@ -94,35 +94,35 @@ export const EVENTS = [
   { id: 'intro', label: 'A key intro opens a door', text: 'Someone vouches for you in a room you could not enter alone.',
     w: (v) => v.serendipity * v.social * 1.8,
     apply: (s, v, r) => { s.wealth *= 1.3 + 0.35 * r(); s.fulfil += 6 } },
-  { id: 'priceWar', label: 'Competitor starts a price war', text: 'A rival decides margin is a weapon.',
+  { id: 'priceWar', needs: ['competitor'], label: 'Competitor starts a price war', text: 'A rival decides margin is a weapon.',
     w: (v) => (v.competitor === 'price' ? 2.2 : 0.3),
     apply: (s, v) => {
       const hit = v.pricing === 'volume' ? 0.6 : 0.82
       const shield = v.lockin * 0.15 + (v.moatType === 'brand' ? v.moat * 0.22 : v.moat * 0.08)
       s.wealth *= Math.min(1.02, hit + shield); s.stress += 10
     } },
-  { id: 'copycat', label: 'A fast follower clones your offer', text: 'What took you a year takes them a month.',
+  { id: 'copycat', needs: ['competitor'], label: 'A fast follower clones your offer', text: 'What took you a year takes them a month.',
     w: (v) => (v.competitor === 'copycat' ? 2.2 : 0.4),
     apply: (s, v) => {
       const shield = v.speed * 0.15 + (['speed', 'network'].includes(v.moatType) ? v.moat * 0.18 : v.moat * 0.05)
       s.wealth *= Math.min(1.02, 0.74 + shield); s.stress += 8
     } },
-  { id: 'incumbent', label: 'An incumbent wakes up', text: 'The giant you ignored notices you.',
+  { id: 'incumbent', needs: ['competitor'], label: 'An incumbent wakes up', text: 'The giant you ignored notices you.',
     w: (v) => (v.competitor === 'passive' ? 0.45 : 0.9),
     apply: (s, v) => { s.wealth *= 0.84 + (1 - v.edge) * 0.1 + v.moat * 0.06; s.stress += 8 } },
-  { id: 'platform', label: 'Algorithm or platform rules change', text: 'The ground you built on moves overnight.',
+  { id: 'platform', needs: ['platform'], label: 'Algorithm or platform rules change', text: 'The ground you built on moves overnight.',
     w: (v, s, t) => v.platform * 2 * (0.6 + t / 10),
     apply: (s, v, r) => { s.wealth *= 1 - v.platform * 0.5 * (0.6 + 0.4 * r()); s.stress += 15 } },
-  { id: 'compliance', label: 'A compliance shift lands', text: 'New rules redraw who is allowed to play.',
+  { id: 'compliance', needs: ['platform'], label: 'A compliance shift lands', text: 'New rules redraw who is allowed to play.',
     w: (v) => 0.2 + v.platform * 0.8,
     apply: (s, v) => {
       if (v.moatType === 'regulatory') { s.wealth *= 1.15 + v.moat * 0.5; s.fulfil += 3 }
       else { s.wealth *= 0.86; s.stress += 6 }
     } },
-  { id: 'aiBoost', label: 'A new AI tool 10x-es your output', text: 'Work that took a week now takes an afternoon.',
+  { id: 'aiBoost', needs: ['techShock'], label: 'A new AI tool 10x-es your output', text: 'Work that took a week now takes an afternoon.',
     w: (v) => v.techShock * (0.3 + v.leverage * 1.7),
     apply: (s, v, r) => { s.wealth *= 1.25 + v.leverage * 0.9 * r(); s.energy += 8; s.stress -= 5 } },
-  { id: 'obsolete', label: 'Your core skill is commoditised overnight', text: 'A paradigm shift makes your edge cheap.',
+  { id: 'obsolete', needs: ['techShock'], label: 'Your core skill is commoditised overnight', text: 'A paradigm shift makes your edge cheap.',
     w: (v) => v.techShock * (1 - v.leverage) * (0.4 + v.specialism) * 1.6,
     apply: (s, v) => {
       s.wealth *= 0.5 + (1 - v.specialism) * 0.25 + (v.moatType === 'data' ? v.moat * 0.2 : 0)
@@ -160,10 +160,10 @@ export const EVENTS = [
   { id: 'compound', label: 'Quiet compounding', text: 'Customers stay and revenue renews.',
     w: (v) => (v.pricing === 'recurring' ? 1.6 : 0.4) + v.lockin * 0.6,
     apply: (s, v) => { s.wealth *= 1.15 + v.lockin * 0.15; s.stress -= 6; s.fulfil += 3 } },
-  { id: 'inflection', label: 'The market hits its inflection', text: 'Suddenly everyone needs what you were early to.',
+  { id: 'inflection', needs: ['timing'], label: 'The market hits its inflection', text: 'Suddenly everyone needs what you were early to.',
     w: (v, s, t) => (v.timing === 'early' ? (t >= 1 ? 1.2 : 0.3) : v.timing === 'inflection' ? 0.8 : 0.1),
     apply: (s, v, r) => { s.wealth *= 1.5 + (1 - v.edge * 0.5) * 0.8 * r(); s.stress += 6 } },
-  { id: 'squeeze', label: 'Margins get squeezed', text: 'The market matures and price becomes the only story.',
+  { id: 'squeeze', needs: ['timing'], label: 'Margins get squeezed', text: 'The market matures and price becomes the only story.',
     w: (v) => (v.timing === 'mature' ? 1.5 : 0.3) * (v.pricing === 'volume' ? 1.5 : 1),
     apply: (s) => { s.wealth *= 0.82; s.stress += 6 } },
   { id: 'recalibrate', label: 'Steps back to recalibrate', text: 'You trade a little momentum for a lot of clarity.',
@@ -184,10 +184,12 @@ function drift(s, v, dt, t) {
   let g = -0.02
   if (v.pricing === 'recurring') g += 0.01 + 0.04 * Math.min(t, 5) / 5
   else if (v.pricing === 'ticket') g += 0.03
-  else g += v.timing === 'mature' ? -0.01 : 0.03
+  else if (v.pricing === 'volume') g += v.timing === 'mature' ? -0.01 : 0.03
+  else g += 0.02 // no pricing model in this scenario
   if (v.timing === 'early') g += t <= 1 ? -0.02 : 0.03
   else if (v.timing === 'inflection') g += 0.03
-  else g -= 0.01
+  else if (v.timing === 'mature') g -= 0.01
+  else g += 0.01 // no market timing in this scenario
   g += (1 - v.edge) * (v.timing === 'mature' ? 0.005 : 0.025) + v.edge * (v.timing === 'mature' ? 0.03 : 0.015)
   g += v.speed * 0.03 + v.leverage * 0.03 + (v.macro - 0.5) * 0.06 + v.moat * 0.025 * Math.min(t, 5) / 5
   // Trap: maxed speed on low energy blooms bright early...
@@ -250,8 +252,10 @@ export function archetypeOf(s, t) {
 }
 
 // Every event's weight in a given state.
+// An event whose lever nothing in the scenario drives cannot happen.
 function eventWeights(v, s, t) {
-  return EVENTS.map((e) => ({ e, w: Math.max(0, e.w(v, s, t)) })).filter((x) => x.w > 0.001)
+  const off = v.__off ?? []
+  return EVENTS.map((e) => ({ e, w: e.needs?.some((k) => off.includes(k)) ? 0 : Math.max(0, e.w(v, s, t)) })).filter((x) => x.w > 0.001)
 }
 
 // Pick n different events, weighted, without replacement. Also returns the
@@ -435,16 +439,19 @@ const TRAPS = [
     active: (v) => v.runway < 0.25 },
 ]
 
-export function causalWeb(vars, horizon, varDefs, words = {}) {
-  const v = normalise(vars)
+// values: the scenario's own variables; toLevers turns them into engine levers.
+export function causalWeb(values, horizon, varDefs, words = {}, toLevers = (x) => x) {
+  const lv = (vals) => normalise(toLevers(vals))
+  const v = lv(values)
   const t = horizon * 0.2
   const base = initialState(v)
-  const shares = (vv) => {
+  const shares = (vals) => {
+    const vv = lv(vals)
     const pool = eventWeights(vv, base, t)
     const all = pool.reduce((a, x) => a + x.w, 0)
     return Object.fromEntries(pool.map(({ e, w }) => [e.id, w / all]))
   }
-  const now = shares(v)
+  const now = shares(values)
   const nodes = []
   const links = []
 
@@ -452,14 +459,15 @@ export function causalWeb(vars, horizon, varDefs, words = {}) {
     let delta
     if (d.kind === 'choice') {
       // Compare the chosen option with the average of all options.
-      const per = d.options.map(([opt]) => shares({ ...v, [d.key]: opt }))
+      const per = d.options.map(([opt]) => shares({ ...values, [d.key]: opt }))
       delta = (id) => (now[id] ?? 0) - per.reduce((a, x) => a + (x[id] ?? 0), 0) / per.length
     } else {
-      const up = shares({ ...v, [d.key]: Math.min(1, v[d.key] + 0.15) })
-      const dn = shares({ ...v, [d.key]: Math.max(0, v[d.key] - 0.15) })
+      const x = values[d.key] ?? d.def
+      const up = shares({ ...values, [d.key]: Math.min(100, x + 15) })
+      const dn = shares({ ...values, [d.key]: Math.max(0, x - 15) })
       delta = (id) => (up[id] ?? 0) - (dn[id] ?? 0)
     }
-    const label = d.kind === 'choice' ? `${d.label}: ${d.options.find(([o]) => o === vars[d.key])?.[1] ?? ''}` : d.label
+    const label = d.kind === 'choice' ? `${d.label}: ${d.options.find(([o]) => o === values[d.key])?.[1] ?? ''}` : d.label
     nodes.push({ id: `var-${d.key}`, kind: 'variable', label, level: 0 })
     for (const e of EVENTS) {
       const dv = delta(e.id)
@@ -486,7 +494,13 @@ export function causalWeb(vars, horizon, varDefs, words = {}) {
 
   for (const tr of TRAPS) {
     nodes.push({ id: tr.id, kind: 'trap', label: words.traps?.[tr.id] ?? tr.label, level: 1, active: tr.active(v) })
-    for (const [k, sign] of tr.from) links.push({ source: `var-${k}`, target: tr.id, sign, strength: 0.08, trap: true })
+    // A trap is fed by whichever of your variables drive its levers.
+    for (const [k, sign] of tr.from) {
+      for (const d of varDefs) {
+        const w = d.drives?.find(([lever]) => lever === k)?.[1]
+        if (w) links.push({ source: `var-${d.key}`, target: tr.id, sign: sign * Math.sign(w), strength: 0.08, trap: true })
+      }
+    }
     for (const [k, sign] of tr.to) links.push({ source: tr.id, target: `st-${k}`, sign, strength: 0.08, trap: true })
   }
 

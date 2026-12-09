@@ -16,7 +16,7 @@ import {
   simulate,
   subtreeIds,
 } from './engine.js'
-import { SCENARIO_TYPES, defaultScenario, defaultVars, resolveWords } from './variables.js'
+import { EFFECTS, SCENARIO_TYPES, defaultScenario, defaultVars, resolveWords, toLevers, valuesFor } from './variables.js'
 import {
   BG,
   WEB_COLORS,
@@ -30,6 +30,7 @@ import {
   webNeighbourhood,
   webNodeColor,
 } from './views.js'
+import { buildGalaxy, buildLanes, buildRadial, buildRiver } from './layouts.js'
 
 const STORAGE_KEY = '1000-realities:v1'
 const LAYOUT_KEY = '1000-realities:layout:v1'
@@ -49,11 +50,19 @@ function loadLayout() {
 }
 
 const VIEWS = [
-  ['strands', 'Strands', 'Similar realities bundled into one strand per archetype per step'],
-  ['all', 'Every reality', 'All realities, faded by how unlikely they are'],
-  ['cone', 'Cone', 'Cone of plausibility: best, most likely and worst cases over time'],
-  ['web', 'Causal web', 'What drives what: variables, events, traps and outcomes'],
+  ['strands', 'Strands', 'Similar realities bundled into one strand per archetype per step', '3D maps'],
+  ['all', 'Every reality', 'All realities, faded by how unlikely they are', '3D maps'],
+  ['cone', 'Cone', 'Cone of plausibility: best, most likely and worst cases over time', '3D maps'],
+  ['radial', 'Radial mind map', 'Now at the centre, futures branching outward, rings for time', '3D maps'],
+  ['galaxy', 'Galaxy of outcomes', 'Endings grouped into constellations by outcome', '3D maps'],
+  ['river', 'Flow river', 'How realities flow between outcomes over time', 'Diagrams'],
+  ['lanes', 'Timeline lanes', 'One lane per outcome, with the events and traps that lead there', 'Diagrams'],
+  ['web', 'Causal web', 'What drives what: variables, events, traps and outcomes', 'Diagrams'],
 ]
+const VIEW_KEYS = VIEWS.map(([k]) => k)
+const AXES_VIEWS = ['strands', 'all', 'cone']
+const DEPTH_VIEWS = ['strands', 'all', 'cone', 'radial']
+const LAYOUTS = { radial: buildRadial, river: buildRiver, galaxy: buildGalaxy, lanes: buildLanes }
 const ANIM_MS = 450
 
 const pct = (p) => (p >= 0.1 ? `${(p * 100).toFixed(0)}%` : p >= 0.001 ? `${(p * 100).toFixed(1)}%` : `${(p * 100).toFixed(2)}%`)
@@ -63,7 +72,7 @@ const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
 function loadSaved() {
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY))
-    if (saved?.vars) return { vars: { ...defaultVars(), ...saved.vars }, seed: saved.seed ?? 1, forks: saved.forks ?? {}, zMode: saved.zMode ?? 'fulfil', horizon: saved.horizon ?? HORIZON.def, view: saved.view ?? 'strands', scenario: { ...defaultScenario(), ...saved.scenario } }
+    if (saved?.vars) return { vars: { ...defaultVars(), ...saved.vars }, seed: saved.seed ?? 1, forks: saved.forks ?? {}, zMode: saved.zMode ?? 'fulfil', horizon: saved.horizon ?? HORIZON.def, view: VIEW_KEYS.includes(saved.view) ? saved.view : 'strands', scenario: { ...defaultScenario(), ...saved.scenario } }
   } catch {
     /* start fresh */
   }
@@ -88,6 +97,7 @@ export default function App() {
   // What the scenario is about: its name, its type, and the user's own wording.
   const [scenario, setScenario] = useState(initial.scenario)
   const words = useMemo(() => resolveWords(scenario, EVENTS), [scenario])
+  const metric = words.metric
   // What the simulation actually uses: follows the sliders after a brief pause.
   const [committed, setCommitted] = useState({ vars: initial.vars, forks: initial.forks, horizon: initial.horizon })
   const [focusId, setFocusId] = useState('r')
@@ -126,7 +136,12 @@ export default function App() {
     return () => window.removeEventListener('resize', onResize)
   }, [])
 
-  const tree = useMemo(() => grow(committed.vars, seed, committed.forks, committed.horizon, words), [committed, seed, words])
+  // The simulation runs on levers; each scenario's own variables drive them.
+  const tree = useMemo(() => {
+    const lev = (vals) => toLevers(words, valuesFor(words, vals))
+    const forkLevers = Object.fromEntries(Object.entries(committed.forks).map(([id, f]) => [id, lev(f)]))
+    return grow(lev(committed.vars), seed, forkLevers, committed.horizon, words)
+  }, [committed, seed, words])
 
   const focus = nearest(tree, focusId)
   const selected = nearest(tree, selectedId)
@@ -153,11 +168,12 @@ export default function App() {
 
   const treeData = useMemo(() => {
     if (view === 'web') return null
+    if (LAYOUTS[view]) return LAYOUTS[view]({ tree, ids: visibleIds, focus, selected, zMode })
     return buildTreeView({ tree, ids: visibleIds, focus, selected, zMode, mode: view })
   }, [tree, visibleIds, focus, selected, zMode, view])
 
   const web = useMemo(() => {
-    const w = causalWeb(committed.vars, committed.horizon, words.vars, words)
+    const w = causalWeb(valuesFor(words, committed.vars), committed.horizon, words.vars.filter((v) => v.on), words, (x) => toLevers(words, x))
     return { nodes: w.nodes.map((n) => ({ ...n })), links: w.links.map((l) => ({ ...l })) }
   }, [committed, words])
   const webLit = useMemo(() => (webFocus && web.nodes.some((n) => n.id === webFocus) ? webNeighbourhood(web, webFocus) : null), [web, webFocus])
@@ -224,6 +240,16 @@ export default function App() {
     return () => scene.remove(group)
   }, [cone])
 
+  // Rings, ribbons and lane lines for the extra layouts.
+  useEffect(() => {
+    const fg = fgRef.current
+    if (!fg || !treeData?.decor) return
+    const group = treeData.decor()
+    const scene = fg.scene()
+    scene.add(group)
+    return () => scene.remove(group)
+  }, [treeData])
+
   // Glow: a bloom pass makes the archetype colours burn. The causal web is a
   // reading view full of labels, so it glows more softly.
   const bloom = useRef(null)
@@ -236,14 +262,15 @@ export default function App() {
   }, [])
   useEffect(() => {
     if (!bloom.current) return
-    bloom.current.strength = view === 'web' ? 0.22 : 0.75
-    bloom.current.threshold = view === 'web' ? 0.6 : 0.35
+    const soft = view === 'web' || view === 'lanes'
+    bloom.current.strength = soft ? 0.22 : view === 'river' ? 0.45 : 0.75
+    bloom.current.threshold = soft ? 0.6 : 0.35
   }, [view])
 
   // Axes and their labels, drawn into the scene.
   useEffect(() => {
     const fg = fgRef.current
-    if (!fg || view === 'web') return
+    if (!fg || !AXES_VIEWS.includes(view)) return
     const group = new THREE.Group()
     const mat = new THREE.LineBasicMaterial({ color: 0x39425c, transparent: true, opacity: 0.8 })
     const line = (a, b) => group.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([a, b]), mat))
@@ -270,13 +297,13 @@ export default function App() {
       line(V(x0, Y(w), z0), V(x0 + 4, Y(w), z0))
       label(txt, V(x0 - 10, Y(w), z0), 4)
     })
-    label('Material upside ↑', V(x0, Y(150) + 10, z0), 5, '#aab3c5')
+    label(`${metric} ↑`, V(x0, Y(150) + 10, z0), 5, '#aab3c5')
     line(V(x0, y0, z0), V(x0, y0, 120))
     label(Z_MODES[zMode].axis, V(x0, y0 - 7, 132), 5, '#aab3c5')
     const scene = fg.scene()
     scene.add(group)
     return () => scene.remove(group)
-  }, [zMode, view, tree.horizon, tree.steps, tree.labels])
+  }, [zMode, view, tree.horizon, tree.steps, tree.labels, metric])
 
   // ---------- actions ----------
 
@@ -295,6 +322,11 @@ export default function App() {
     (g) => {
       if (view === 'web') {
         setWebFocus((f) => (f === g.id ? null : g.id))
+        return
+      }
+      // Bars, lanes and clusters stand for many realities: show the most likely one.
+      if (g.pick) {
+        setSelectedId(g.pick)
         return
       }
       // A strand: select its most likely reality, so its story shows on the right.
@@ -326,8 +358,11 @@ export default function App() {
 
   const forkHere = () => {
     const n = tree.nodes[selected]
-    setForks((f) => ({ ...f, [n.id]: { ...n.vars } }))
-    setCommitted((c) => ({ ...c, forks: { ...c.forks, [n.id]: { ...n.vars } } }))
+    // A what-if starts from the settings in force at this point: the nearest what-if above it, or the base.
+    const from = pathTo(tree, n.id).reverse().find((id) => forks[id])
+    const start = valuesFor(words, from ? forks[from] : vars)
+    setForks((f) => ({ ...f, [n.id]: start }))
+    setCommitted((c) => ({ ...c, forks: { ...c.forks, [n.id]: start } }))
     setEditingFork(n.id)
     setShowVars(true)
     setSprout({ root: n.id, depth: n.depth })
@@ -345,7 +380,7 @@ export default function App() {
   }
 
   // The variables panel edits the base settings, or the what-if being edited.
-  const editingVars = editingFork && forks[editingFork] ? forks[editingFork] : vars
+  const editingVars = valuesFor(words, editingFork && forks[editingFork] ? forks[editingFork] : vars)
   const setVar = (key, value) => {
     if (editingFork && forks[editingFork]) {
       setForks((f) => ({ ...f, [editingFork]: { ...f[editingFork], [key]: value } }))
@@ -371,6 +406,33 @@ export default function App() {
         const lit = !webLit || webLit.has(g.id)
         const sp = sprite(g.label, g.kind === 'variable' || g.kind === 'archetype' ? 4.5 : 3.6, lit ? '#c9d0de' : '#2f3548')
         sp.position.y = 6
+        return sp
+      }
+      if (g.kind === 'bar') {
+        const grp = new THREE.Group()
+        grp.add(new THREE.Mesh(new THREE.BoxGeometry(g.w, g.h, 2), new THREE.MeshBasicMaterial({ color: g.color })))
+        if (g.end || g.b.archetype === 'origin') {
+          const name = g.b.archetype === 'origin' ? (g.b.depth === 0 ? 'Now' : 'Here') : `${ARCHETYPES[g.b.archetype].name} · ${Math.round(g.b.share * 100)}%`
+          const sp = sprite(name, 4.2, g.b.archetype === 'origin' ? '#c9d0de' : dim(ARCHETYPES[g.b.archetype].color, 0.85))
+          sp.position.x = g.end ? 8 + name.length * 1.15 : -14
+          grp.add(sp)
+        }
+        return grp
+      }
+      if (g.kind === 'cluster') {
+        const sp = sprite(g.label, 5, dim(ARCHETYPES[g.archetype].color, 0.9))
+        sp.position.y = g.labelY
+        return sp
+      }
+      if (g.kind === 'laneHead') {
+        const sp = sprite(g.label, 4.4, dim(g.color, 0.9))
+        sp.position.x = -8 - g.label.length * 1.2
+        return sp
+      }
+      if (g.kind === 'lane') {
+        if (!g.label) return null
+        const sp = sprite(g.label, 3.6, g.trap ? '#ff8a95' : '#aab3c5')
+        sp.position.y = g.trap ? 5 : -6
         return sp
       }
       if (g.kind === 'bundle') {
@@ -405,7 +467,19 @@ export default function App() {
         }[g.kind]
         return `<div class="tip"><b>${esc(g.label)}</b><br>${esc(what)}<br><span style="color:#7f8aa3">Click to trace what it drives and what drives it</span></div>`
       }
-      if (g.kind === 'bundle') {
+      if (g.kind === 'cluster' || g.kind === 'laneHead') {
+        const a = ARCHETYPES[g.archetype]
+        return `<div class="tip"><b style="color:${a.color}">${esc(a.name)}</b><br>${g.count.toLocaleString()} realities · ${pct(g.share)} of this map<br>
+          <span style="color:#7f8aa3">Click to see its most likely reality</span></div>`
+      }
+      if (g.kind === 'lane') {
+        const a = ARCHETYPES[g.lane]
+        return `<div class="tip"><b>${esc(g.full)}</b> at ${esc(g.when)}<br>
+          ${g.trap ? 'A delayed trap that springs' : 'Happens'} in ${pct(g.rel)} of <span style="color:${a.color}">${esc(a.name)}</span> realities<br>
+          <span style="color:#7f8aa3">Click to see the most likely reality with it</span></div>`
+      }
+      if (g.kind === 'bar' && g.b.archetype === 'origin') return '<b>Where every reality begins</b>'
+      if (g.kind === 'bundle' || g.kind === 'bar') {
         const a = ARCHETYPES[g.b.archetype]
         return `<div class="tip"><b style="color:${a.color}">${esc(a.name)}</b> at ${esc(tree.labels[g.b.depth])}<br>
           ${g.b.count.toLocaleString()} realities · ${pct(g.b.share)} of this map<br>
@@ -416,10 +490,10 @@ export default function App() {
       if (n.depth === 0) return '<b>Now</b><br>Where every reality begins'
       return `<div class="tip"><b>${esc(tree.labels[n.depth])}</b> · ${esc(n.event.label)}<br>
         <span style="color:${a.color}">● ${esc(a.name)}</span><br>
-        Wealth ×${n.state.wealth.toFixed(1)} · Fulfilment ${n.state.fulfil.toFixed(0)} · Stress ${n.state.stress.toFixed(0)}<br>
+        ${esc(words.metric)} ×${n.state.wealth.toFixed(1)} · Fulfilment ${n.state.fulfil.toFixed(0)} · Stress ${n.state.stress.toFixed(0)}<br>
         This step: ${pct(n.stepP)} likely${n.notes.length ? `<br><span style="color:#ff8a95">⚠ ${esc(n.notes[0].label)}</span>` : ''}</div>`
     },
-    [tree, view]
+    [tree, view, words]
   )
 
   const webNodeColorFn = useCallback((g) => (webLit && !webLit.has(g.id) ? dim(webNodeColor(g), 0.15) : webNodeColor(g)), [webLit])
@@ -473,7 +547,7 @@ export default function App() {
           }}
           onStopEditing={() => setEditingFork(null)}
           onHide={() => setShowVars(false)}
-          onReset={() => setVars(defaultVars())}
+          onReset={() => setVars((v) => ({ ...v, ...defaultVars(), ...Object.fromEntries(words.vars.map((x) => [x.key, x.def])) }))}
         />
       ) : (
         <div />
@@ -515,6 +589,8 @@ export default function App() {
             fitOnStop.current = false
             // Cone view now has a dot per strand, so fitting the nodes frames the cone too,
             // whatever the width of the map.
+            // Flat diagrams are read head-on.
+            if (treeData?.flat) fgRef.current?.cameraPosition({ x: 0, y: 0, z: 420 }, { x: 0, y: 0, z: 0 }, 0)
             fgRef.current?.zoomToFit(700, view === 'cone' ? 45 : 30)
           }}
         />
@@ -540,14 +616,21 @@ export default function App() {
             ))}
           </nav>
           <div className="toggles">
-            <div className="seg" role="group" aria-label="View">
-              {VIEWS.map(([key, name, help]) => (
-                <button key={key} className={view === key ? 'on' : ''} title={help} onClick={() => setView(key)}>
-                  {name}
-                </button>
-              ))}
-            </div>
-            {view !== 'web' && (
+            <label className="chip select layout" title={VIEWS.find(([k]) => k === view)?.[2]}>
+              Layout:
+              <select value={view} onChange={(e) => setView(e.target.value)}>
+                {['3D maps', 'Diagrams'].map((grp) => (
+                  <optgroup key={grp} label={grp}>
+                    {VIEWS.filter((x) => x[3] === grp).map(([key, name]) => (
+                      <option key={key} value={key}>
+                        {name}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+              </select>
+            </label>
+            {DEPTH_VIEWS.includes(view) && (
               <label className="chip select" title="What the depth axis shows">
                 Depth:
                 <select value={zMode} onChange={(e) => setZMode(e.target.value)}>
@@ -601,7 +684,15 @@ export default function App() {
             <span className="hint">
               {view === 'strands'
                 ? 'Strand thickness = share of realities · white = the selected reality · click a strand to see its most likely reality'
-                : view === 'cone'
+                : view === 'radial'
+                  ? 'Now at the centre · each ring is a point in time · wedge width and brightness = probability · click any reality'
+                  : view === 'galaxy'
+                    ? 'Each constellation is one kind of ending · bright stars are likely, faint outliers are rare · click a star or a name'
+                    : view === 'river'
+                      ? 'Band width = share of realities · follow a colour to see where it flows next · click a bar to see its most likely reality'
+                      : view === 'lanes'
+                        ? 'One lane per kind of ending · the events that most often lead there, with traps in red · click any event'
+                        : view === 'cone'
                   ? 'The cone holds the middle 80% of realities at each step · gold = best case, blue = most likely, red = worst case · click a dot to see that reality'
                   : 'Brightness and thickness = probability · click twice to drill in · Esc to go up'}
             </span>
@@ -613,6 +704,7 @@ export default function App() {
         <FactorPanel web={web} id={webFocus} onSelect={setWebFocus} onHide={() => setShowDetails(false)} />
       ) : showDetails ? (
       <RealityPanel
+        metric={words.metric}
         onHide={() => setShowDetails(false)}
         seed={seed}
         tree={tree}
@@ -666,6 +758,14 @@ function VariablesPanel({ values, onChange, groups, words, scenario, onScenario,
       return { ...sc, custom: { ...sc.custom, [kind]: next } }
     })
   const hasCustom = Object.keys(scenario.custom?.vars ?? {}).length + Object.keys(scenario.custom?.events ?? {}).length > 0
+  const toggle = (key) => onScenario((sc) => ({ ...sc, off: { ...sc.off, [key]: !sc.off?.[key] } }))
+  const setExtra = (key, patch) => onScenario((sc) => ({ ...sc, extra: (sc.extra ?? []).map((x) => (x.key === key ? { ...x, ...patch } : x)) }))
+  const addExtra = () =>
+    onScenario((sc) => ({
+      ...sc,
+      extra: [...(sc.extra ?? []), { key: `my-${Date.now().toString(36)}`, label: '', lo: 'Low', hi: 'High', effect: 'energy' }],
+    }))
+  const removeExtra = (key) => onScenario((sc) => ({ ...sc, extra: (sc.extra ?? []).filter((x) => x.key !== key) }))
   return (
     <aside className="panel left">
       <div className="panel-head">
@@ -706,7 +806,7 @@ function VariablesPanel({ values, onChange, groups, words, scenario, onScenario,
               </button>
             ))}
           </div>
-          <small className="note">{words.type.blurb} The wording below changes to fit; the maths stays the same.</small>
+          <small className="note">{words.type.blurb} Each type has its own variables. Switch off any that do not apply, or add your own at the bottom.</small>
           <div className="sc-actions">
             <button className={editWords ? 'chip on' : 'chip'} onClick={() => setEditWords((x) => !x)}>
               {editWords ? '✓ Done editing words' : '✎ Use my own words'}
@@ -754,9 +854,51 @@ function VariablesPanel({ values, onChange, groups, words, scenario, onScenario,
             <span>{g.title}</span>
             <small>{g.subtitle}</small>
           </summary>
-          {g.vars.map((v) => (
-            <div className="var" key={v.key} title={v.help}>
+          {g.custom && (
+            <>
+              {g.vars.length === 0 && <p className="note">Something else shapes your future? Add it here and say what it does.</p>}
+              {g.vars.map((v) => (
+                <div className={v.on ? 'var mine' : 'var mine off'} key={v.key}>
+                  <div className="var-head">
+                    <button className={v.on ? 'switch on' : 'switch'} onClick={() => toggle(v.key)} title={v.on ? 'Switch off' : 'Switch on'} aria-label="On or off" />
+                    <input className="text inline" placeholder="Name it, e.g. Partner's support" value={v.label === 'My variable' ? '' : v.label} onChange={(e) => setExtra(v.key, { label: e.target.value })} />
+                    <output>{values[v.key] ?? 50}</output>
+                  </div>
+                  <label className="effect">
+                    What it does:
+                    <select value={v.effect} onChange={(e) => setExtra(v.key, { effect: e.target.value })}>
+                      {EFFECTS.map(([id, name]) => (
+                        <option key={id} value={id}>
+                          {name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <input type="range" min={0} max={100} value={values[v.key] ?? 50} disabled={!v.on} onChange={(e) => onChange(v.key, Number(e.target.value))} />
+                  <div className="ends edit">
+                    <input className="text inline" value={v.lo} aria-label="Low end" onChange={(e) => setExtra(v.key, { lo: e.target.value })} />
+                    <input className="text inline right" value={v.hi} aria-label="High end" onChange={(e) => setExtra(v.key, { hi: e.target.value })} />
+                  </div>
+                  {!editingFork && (
+                    <button className="link small" onClick={() => removeExtra(v.key)}>
+                      Remove
+                    </button>
+                  )}
+                </div>
+              ))}
+              {!editingFork && (
+                <button className="chip add" onClick={addExtra}>
+                  + Add a variable
+                </button>
+              )}
+            </>
+          )}
+          {!g.custom && g.vars.map((v) => (
+            <div className={v.on ? 'var' : 'var off'} key={v.key} title={v.help}>
               <div className="var-head">
+                {!editingFork && (
+                  <button className={v.on ? 'switch on' : 'switch'} onClick={() => toggle(v.key)} title={v.on ? 'Not relevant? Switch it off' : 'Switch it back on'} aria-label="On or off" />
+                )}
                 {editWords && !editingFork ? (
                   <input className="text inline" value={v.label} aria-label="Variable name" onChange={(e) => setCustom('vars', v.key, { label: e.target.value })} />
                 ) : (
@@ -767,7 +909,7 @@ function VariablesPanel({ values, onChange, groups, words, scenario, onScenario,
               {v.kind === 'choice' ? (
                 <div className="pills" role="group" aria-label={v.label}>
                   {v.options.map(([val, txt]) => (
-                    <button key={val} className={values[v.key] === val ? 'on' : ''} onClick={() => onChange(v.key, val)}>
+                    <button key={val} disabled={!v.on} className={values[v.key] === val ? 'on' : ''} onClick={() => onChange(v.key, val)}>
                       {txt}
                     </button>
                   ))}
@@ -780,6 +922,7 @@ function VariablesPanel({ values, onChange, groups, words, scenario, onScenario,
                     min={0}
                     max={100}
                     value={values[v.key]}
+                    disabled={!v.on}
                     onChange={(e) => onChange(v.key, Number(e.target.value))}
                   />
                   {editWords && !editingFork ? (
@@ -882,7 +1025,7 @@ function Splitter({ side, at, width, limits, onResize, onReset }) {
   )
 }
 
-function RealityPanel({ tree, seed, nodeId, focusId, onSelect, onDrill, onUp, onFork, onEditFork, onRemoveFork, onHide }) {
+function RealityPanel({ metric, tree, seed, nodeId, focusId, onSelect, onDrill, onUp, onFork, onEditFork, onRemoveFork, onHide }) {
   const n = tree.nodes[nodeId]
   const a = ARCHETYPES[n.archetype]
   const story = pathTo(tree, nodeId).slice(1).map((id) => tree.nodes[id])
@@ -913,7 +1056,7 @@ function RealityPanel({ tree, seed, nodeId, focusId, onSelect, onDrill, onUp, on
       )}
 
       <div className="stats">
-        <Stat label="Wealth" value={`×${n.state.wealth.toFixed(1)}`} />
+        <Stat label={metric} value={`×${n.state.wealth.toFixed(1)}`} />
         <Stat label="Fulfilment" value={n.state.fulfil.toFixed(0)} bar={n.state.fulfil} color="#2fe0b0" />
         <Stat label="Stress" value={n.state.stress.toFixed(0)} bar={n.state.stress} color="#ff4d5e" />
         <Stat label="Energy" value={n.state.energy.toFixed(0)} bar={n.state.energy} color="#ffc53d" />
@@ -989,7 +1132,7 @@ function RealityPanel({ tree, seed, nodeId, focusId, onSelect, onDrill, onUp, on
           ))}
         </div>
         <p className="muted small">
-          Wealth at the horizon: ×{mc.wealth.p10.toFixed(1)} (bottom 10%) · ×{mc.wealth.p50.toFixed(1)} (median) · ×
+          {metric} at the horizon: ×{mc.wealth.p10.toFixed(1)} (bottom 10%) · ×{mc.wealth.p50.toFixed(1)} (median) · ×
           {mc.wealth.p90.toFixed(1)} (top 10%)
         </p>
         {!bigRun && (
