@@ -62,7 +62,7 @@ const VIEWS = [
   ['galaxy', 'Galaxy of outcomes', 'Endings grouped into constellations by outcome', '3D maps'],
   ['terrain', 'Topography', 'A landscape of probability: likely futures carve valleys, rare rewards stand as peaks', '3D maps'],
   ['coral', 'Coral reef', 'Bundled where little changes, fracturing at hinge moments, dead-ending at collapse', '3D maps'],
-  ['hourglass', 'Hourglass', 'The cone of possibilities, pinching at milestones every reality passes through', '3D maps'],
+  ['hourglass', 'Hourglass', 'Root drivers funnel into Now at the waist; futures flare out below by variance and theme', '3D maps'],
   ['braid', 'Braided river', 'Fine-grained runs: strands split apart and merge back into channels', 'Diagrams'],
   ['river', 'Flow river', 'How realities flow between outcomes over time', 'Diagrams'],
   ['lanes', 'Timeline lanes', 'One lane per outcome, with the events and traps that lead there', 'Diagrams'],
@@ -86,7 +86,7 @@ const LAYOUTS = {
   terrain: buildTerrain, coral: buildCoral, braid: buildBraid, hourglass: buildHourglass,
 }
 // Views drawn from fine-grained runs rather than the tree, and how many runs each uses.
-const RUN_VIEWS = { terrain: 1500, braid: 700, hourglass: 1200 }
+const RUN_VIEWS = { terrain: 1500, braid: 700 }
 const ANIM_MS = 450
 
 const pct = (p) => (p >= 0.1 ? `${(p * 100).toFixed(0)}%` : p >= 0.001 ? `${(p * 100).toFixed(1)}%` : `${(p * 100).toFixed(2)}%`)
@@ -171,6 +171,15 @@ export default function App() {
     return grow(lev(committed.vars), seed, forkLevers, committed.horizon, words, milestones)
   }, [committed, seed, words, milestones])
 
+  // The variables as root drivers for the hourglass, in their section colours.
+  const drivers = useMemo(() => {
+    const vals = valuesFor(words, committed.vars)
+    return words.groups.map((g) => ({
+      id: g.id, title: g.title, color: GROUP_COLORS[g.id] ?? '#b26bff',
+      vars: g.vars.map((v) => ({ ...v, value: vals[v.key], choiceLabel: v.kind === 'choice' ? v.options.find((o) => o[0] === vals[v.key])?.[1] : null })),
+    }))
+  }, [words, committed])
+
   const focus = nearest(tree, focusId)
   const selected = nearest(tree, selectedId)
 
@@ -215,14 +224,65 @@ export default function App() {
 
   const treeData = useMemo(() => {
     if (view === 'web') return null
-    if (LAYOUTS[view]) return LAYOUTS[view]({ tree, ids: visibleIds, focus, selected, zMode, traj, metric, milestones })
+    if (LAYOUTS[view]) return LAYOUTS[view]({ tree, ids: visibleIds, focus, selected, zMode, traj, metric, milestones, drivers })
     return buildTreeView({ tree, ids: visibleIds, focus, selected, zMode, mode: view })
-  }, [tree, visibleIds, focus, selected, zMode, view, traj, metric, milestones])
+  }, [tree, visibleIds, focus, selected, zMode, view, traj, metric, milestones, drivers])
 
   const web = useMemo(() => {
     const w = causalWeb(valuesFor(words, committed.vars), committed.horizon, words.vars.filter((v) => v.on), words, (x) => toLevers(words, x))
     return { nodes: w.nodes.map((n) => ({ ...n })), links: w.links.map((l) => ({ ...l })) }
   }, [committed, words])
+
+  // ---------- hourglass interactions ----------
+  // Hover an ending to trace its thread up through the waist to the drivers behind it;
+  // click a first move at the waist to light only its futures; pick a time slice to compare one ring.
+  const [hoverId, setHoverId] = useState(null)
+  const [pivotId, setPivotId] = useState(null)
+  const [sliceD, setSliceD] = useState(null)
+  useEffect(() => {
+    setPivotId(null)
+    setSliceD(null)
+    setHoverId(null)
+  }, [view, focus, tree])
+  const hgLit = useMemo(() => {
+    if (view !== 'hourglass' || !treeData) return null
+    const lit = new Set()
+    if (hoverId && tree.nodes[hoverId]) {
+      const path = pathTo(tree, hoverId).filter((id) => pathTo(tree, focus).length <= pathTo(tree, id).length)
+      path.forEach((id) => lit.add(id))
+      // The drivers behind the events on this thread, from the causal web.
+      const evs = new Set(path.map((id) => tree.nodes[id].event?.id).filter(Boolean).map((e) => `ev-${e}`))
+      for (const l of web.links) {
+        const src = l.source?.id ?? l.source
+        const tgt = l.target?.id ?? l.target
+        if (evs.has(tgt) && String(src).startsWith('var-')) lit.add(`hg:var:${String(src).slice(4)}`)
+      }
+      return lit
+    }
+    if (sliceD != null) {
+      for (const sl of treeData.slices?.[sliceD] ?? []) lit.add(sl.id)
+      lit.add(focus)
+      return lit
+    }
+    if (pivotId && tree.nodes[pivotId]) {
+      subtreeIds(tree, pivotId).forEach((id) => lit.add(id))
+      pathTo(tree, pivotId).forEach((id) => lit.add(id))
+      treeData.nodes.filter((n) => n.kind === 'driver').forEach((n) => lit.add(n.id))
+      return lit
+    }
+    return null
+  }, [view, treeData, hoverId, sliceD, pivotId, tree, focus, web])
+  const hgNodeColor = useCallback((g) => (hgLit && !hgLit.has(g.id) ? dim(g.color, 0.1) : g.color), [hgLit])
+  const hgLinkColor = useCallback(
+    (l) => {
+      if (!hgLit) return l.color
+      const a = l.source?.id ?? l.source
+      const b = l.target?.id ?? l.target
+      return hgLit.has(a) && hgLit.has(b) ? (hoverId ? '#ffffff' : l.color) : dim(l.color, 0.08)
+    },
+    [hgLit, hoverId]
+  )
+
   const webLit = useMemo(() => (webFocus && web.nodes.some((n) => n.id === webFocus) ? webNeighbourhood(web, webFocus) : null), [web, webFocus])
 
   // Live morphing: each node glides from where it was to where it now belongs.
@@ -271,8 +331,8 @@ export default function App() {
 
   // The cone of plausibility, drawn into the scene in Cone view.
   const cone = useMemo(
-    () => (view === 'cone' ? coneStats({ tree, ids: visibleIds, zMode }) : view === 'hourglass' ? treeData?.cone : null),
-    [view, tree, visibleIds, zMode, treeData]
+    () => (view === 'cone' ? coneStats({ tree, ids: visibleIds, zMode }) : null),
+    [view, tree, visibleIds, zMode]
   )
   useEffect(() => {
     const fg = fgRef.current
@@ -372,6 +432,13 @@ export default function App() {
     (g) => {
       if (view === 'web') {
         setWebFocus((f) => (f === g.id ? null : g.id))
+        return
+      }
+      if (g.kind === 'driver') return
+      // A first move at the hourglass waist: light only its futures (click again to clear).
+      if (g.pivot) {
+        setPivotId((p) => (p === g.id ? null : g.id))
+        setSelectedId(g.id)
         return
       }
       // Bars, lanes and clusters stand for many realities: show the most likely one.
@@ -496,6 +563,17 @@ export default function App() {
         return sp
       }
       if (g.kind === 'channel') return null
+      if (g.kind === 'driver') {
+        const sp = sprite(g.label, 3.2, dim(g.color, 0.85))
+        sp.position.y = 5
+        return sp
+      }
+      if (g.pivot) {
+        const ev = g.n.event.label
+        const sp = sprite(ev.length > 26 ? ev.slice(0, 25) + '…' : ev, 3.4, g.n.id === pivotId ? '#ffe9a8' : '#c9d0de', 'rgba(20,24,38,0.7)')
+        sp.position.y = -7
+        return sp
+      }
       const n = g.n
       const isSel = n.id === selected
       const isFocus = n.id === focus
@@ -510,7 +588,7 @@ export default function App() {
       sp.position.y = 9
       return sp
     },
-    [selected, focus, tree, view, webLit]
+    [selected, focus, tree, view, webLit, pivotId]
   )
 
   const nodeLabel = useCallback(
@@ -537,6 +615,10 @@ export default function App() {
           <span style="color:#7f8aa3">Click to see the most likely reality with it</span></div>`
       }
       if (g.kind === 'bar' && g.b.archetype === 'origin') return '<b>Where every reality begins</b>'
+      if (g.kind === 'driver') {
+        return `<div class="tip"><b style="color:${g.color}">${esc(g.label)}</b> · ${esc(g.group)}<br>
+          ${g.choice ? `Set to ${esc(g.choice)}` : `Set to ${g.value} of 100`}<br><span style="color:#7f8aa3">A root driver: it shapes which events happen below the waist</span></div>`
+      }
       if (g.kind === 'channel') {
         const a = ARCHETYPES[g.archetype]
         return `<div class="tip"><b>A channel</b> around ${esc(timeLabel(g.when))}<br>${pct(g.share)} of runs pass through here; most go on to <span style="color:${a.color}">${esc(a.name)}</span><br>
@@ -551,7 +633,9 @@ export default function App() {
       const n = g.n
       const a = ARCHETYPES[n.archetype]
       if (n.depth === 0) return '<b>Now</b><br>Where every reality begins'
-      const extra = g.hinge
+      const extra = g.pivot
+        ? '<br><span style="color:#e3c8ff">A first move at the waist: click to light only the futures that follow it</span>'
+        : g.hinge
         ? `<br><span style="color:#ffe2a0">⚡ A hinge: what happens next swings the odds of how this ends by ${Math.round(g.hinge.score * 100)} points</span>`
         : g.dead
           ? '<br><span style="color:#ff8a95">A dead end: this reality collapses and branches no further</span>'
@@ -635,12 +719,12 @@ export default function App() {
           nodeLabel={nodeLabel}
           nodeVal={(g) => (view === 'web' ? (g.kind === 'event' ? 1 + (g.weight ?? 0) * 60 : 3) : g.val)}
           nodeRelSize={2.4}
-          nodeColor={view === 'web' ? webNodeColorFn : (g) => g.color}
+          nodeColor={view === 'web' ? webNodeColorFn : view === 'hourglass' ? hgNodeColor : (g) => g.color}
           nodeOpacity={0.95}
           nodeResolution={12}
           nodeThreeObject={nodeThreeObject}
           nodeThreeObjectExtend
-          linkColor={view === 'web' ? webLinkColor : (l) => l.color}
+          linkColor={view === 'web' ? webLinkColor : view === 'hourglass' ? hgLinkColor : (l) => l.color}
           linkOpacity={view === 'web' ? 0.6 : 0.55}
           linkWidth={view === 'web' ? (l) => Math.min(3, 0.3 + l.strength * 14) : (l) => l.width}
           linkResolution={5}
@@ -650,6 +734,7 @@ export default function App() {
           dagLevelDistance={view === 'web' ? 85 : undefined}
           enableNodeDrag={view === 'web'}
           onNodeClick={onNodeClick}
+          onNodeHover={(g) => view === 'hourglass' && setHoverId(g?.kind === 'reality' ? g.id : null)}
           onBackgroundClick={() => (view === 'web' ? setWebFocus(null) : setSelectedId(focus))}
           d3AlphaDecay={view === 'web' ? 0.03 : 0.05}
           cooldownTicks={Infinity}
@@ -739,6 +824,55 @@ export default function App() {
           </div>
         </header>
 
+        {view === 'hourglass' && treeData?.slices && (
+          <div className="slice-card">
+            <div className="slice-head">
+              <b>Time slice</b>
+              <span>{sliceD == null ? 'All moments' : treeData.sliceLabels[sliceD]}</span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={Object.keys(treeData.slices).length}
+              step={1}
+              value={sliceD == null ? 0 : Object.keys(treeData.slices).map(Number).sort((a, b) => a - b).indexOf(sliceD) + 1}
+              onChange={(e) => {
+                const ds = Object.keys(treeData.slices).map(Number).sort((a, b) => a - b)
+                const i = Number(e.target.value)
+                setSliceD(i === 0 ? null : ds[i - 1])
+              }}
+              aria-label="Time slice"
+            />
+            {sliceD != null && (
+              <svg viewBox="-110 -110 220 220" className="radar" role="img" aria-label={`Every reality at ${treeData.sliceLabels[sliceD]}, by theme and distance from the likely middle`}>
+                {[0.33, 0.66, 1].map((r) => (
+                  <circle key={r} r={r * 92} fill="none" stroke="#2c3350" />
+                ))}
+                {treeData.lenses.map((l) => (
+                  <g key={l.id}>
+                    <line x1={0} y1={0} x2={92 * Math.cos(l.angle - Math.PI / 4)} y2={92 * Math.sin(l.angle - Math.PI / 4)} stroke="#2c3350" />
+                    <text x={102 * Math.cos(l.angle)} y={102 * Math.sin(l.angle) + 3} textAnchor="middle" className="radar-label">
+                      {l.name}
+                    </text>
+                  </g>
+                ))}
+                {treeData.slices[sliceD].map((d) => (
+                  <circle
+                    key={d.id}
+                    cx={d.fr * 92 * Math.cos(d.a)}
+                    cy={d.fr * 92 * Math.sin(d.a)}
+                    r={1 + d.rel * 3.5}
+                    fill={d.color}
+                    opacity={0.25 + 0.75 * d.rel}
+                    onClick={() => setSelectedId(d.id)}
+                    style={{ cursor: 'pointer' }}
+                  />
+                ))}
+              </svg>
+            )}
+            <small>{sliceD == null ? 'Slide to isolate one ring and see it flat.' : 'Centre = the likely middle · rim = disruption. Click a dot.'}</small>
+          </div>
+        )}
         {effects && (
           <div className="effects-card">
             <h4>What matters before and after ◆ {effects.milestone.label || MILESTONE_KINDS[effects.milestone.kind]?.name}</h4>
@@ -791,9 +925,7 @@ export default function App() {
                   : view === 'braid'
                     ? 'Each faint thread is one fine-grained run · thick channels are where runs keep merging back to · click a channel'
                     : view === 'hourglass'
-                      ? milestones.length
-                        ? 'The cone pinches at each ◆ milestone, then fans out again · gold = best case, blue = most likely, red = worst case'
-                        : 'No milestones yet: add one in the Variables panel to see where every reality is forced through the same neck'
+                      ? 'Drivers above, Now at the waist, futures below · near the axis = likely, rim = disruption · angle = theme · hover an ending to trace it, click a first move to pivot'
                       : view === 'strands'
                 ? 'Strand thickness = share of realities · white = the selected reality · click a strand to see its most likely reality'
                 : view === 'radial'

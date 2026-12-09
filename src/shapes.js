@@ -3,11 +3,11 @@
 //   coral     - the tree grows like coral: bundled where little changes, fracturing at hinge moments,
 //               dead-ending where a reality collapses
 //   braid     - a braided river from fine-grained runs: strands split, then merge back into channels
-//   hourglass - the cone of possibilities on a fine time grid, pinching at shared milestones
+//   hourglass - drivers funnel into Now at the waist; futures flare out below, by variance and lens
 import * as THREE from 'three'
 import SpriteText from 'three-spritetext'
 import { ARCHETYPES, ARCHETYPE_ORDER, MILESTONE_KINDS, pathTo } from './engine.js'
-import { X, Y, dim, buildTreeView } from './views.js'
+import { X, Y, dim } from './views.js'
 
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x))
 const colorOf = (n) => ARCHETYPES[n.archetype].color
@@ -380,38 +380,214 @@ export function buildBraid({ tree, ids, focus, traj }) {
 }
 
 // ---------- hourglass ----------
+// A one-sheet hyperboloid with time running down the vertical axis.
+//   Upper cone: the root drivers (your variables), broad at the top and
+//   funnelling down into Now. The wider tiers hold the outside forces; the
+//   tier nearest the waist holds what you bring.
+//   Waist: Now at (0, 0, 0), with the first moves around it: the pivots.
+//   Lower cone: the futures. Each ring is a moment in time. Distance from the
+//   axis is how far a reality strays from the likely middle (variance and
+//   disruption); its angle is the lens its story mostly runs through.
+// Envelope: r(y) = R_WAIST * sqrt(1 + (y / C)^2).
 
-export function buildHourglass({ tree, ids, focus, selected, traj, milestones }) {
+export const LENSES = [
+  { id: 'money', name: 'Financial', angle: Math.PI / 4 },
+  { id: 'outside', name: 'Outside forces', angle: (3 * Math.PI) / 4 },
+  { id: 'strain', name: 'Strain & risk', angle: (5 * Math.PI) / 4 },
+  { id: 'people', name: 'People & meaning', angle: (7 * Math.PI) / 4 },
+]
+const EVENT_LENS = {
+  flagship: 'money', capitalDry: 'money', easyMoney: 'money', moonWin: 'money', moonLoss: 'money', compound: 'money', squeeze: 'money',
+  priceWar: 'outside', copycat: 'outside', incumbent: 'outside', platform: 'outside', compliance: 'outside',
+  inflection: 'outside', aiBoost: 'outside', obsolete: 'outside', viral: 'outside',
+  health: 'strain', recalibrate: 'strain',
+  intro: 'people', commitment: 'people', keyLoss: 'people', pivot: 'people',
+}
+const LENS_ANGLE = Object.fromEntries(LENSES.map((l) => [l.id, l.angle]))
+const R_WAIST = 14
+const C_FLARE = 34
+const envelope = (y) => R_WAIST * Math.sqrt(1 + (y / C_FLARE) ** 2)
+// Driver tiers in the upper cone, widest (outside forces) at the top.
+const DRIVER_TIER = { chaos: 4, world: 4, arena: 3, engine: 2, decision: 2, bond: 2, plan: 2, path: 2, personal: 1, you: 1, mine: 1 }
+
+export function buildHourglass({ tree, ids, focus, selected, milestones, drivers }) {
+  const { inside } = insideOf(tree, ids, focus)
   const h = tree.horizon
-  const { times, runs } = traj
-  const q = (xs, f) => xs[Math.min(xs.length - 1, Math.floor(f * xs.length))]
-  const cone = times.map((t, i) => {
-    const ys = runs.map((r) => Y(r.w[i])).sort((a, b) => a - b)
-    const zs = runs.map((r) => FZ(r.f[i])).sort((a, b) => a - b)
-    return { x: X(t, h), y10: q(ys, 0.1), y50: q(ys, 0.5), y90: q(ys, 0.9), z10: q(zs, 0.1), z50: q(zs, 0.5), z90: q(zs, 0.9) }
+  const f = tree.nodes[focus]
+  const sel = new Set(pathTo(tree, selected))
+  const depths = [...new Set(inside.map((id) => tree.nodes[id].depth))].sort((a, b) => a - b)
+  const first = depths[1]
+  // Vertical position: Now at 0, the first moves just under the waist, later moments further down.
+  const T = (t) => X(t, h) + 135
+  const yOf = (n) => (n.depth === f.depth ? 0 : -(22 + (T(n.t) - T(tree.steps[first])) * 0.95))
+
+  // How far each reality strays from the likely middle at its moment, as a probability-weighted rank.
+  const byDepth = {}
+  for (const id of inside) (byDepth[tree.nodes[id].depth] ??= []).push(tree.nodes[id])
+  const frac = new Map()
+  const spread = {}
+  for (const d of depths) {
+    const list = byDepth[d]
+    const tot = list.reduce((a, n) => a + n.p, 0)
+    const mean = (k) => list.reduce((a, n) => a + k(n) * n.p, 0) / tot
+    const sd = (k, m) => Math.sqrt(list.reduce((a, n) => a + (k(n) - m) ** 2 * n.p, 0) / tot) || 1
+    const lw = (n) => Math.log(n.state.wealth)
+    const ks = [lw, (n) => n.state.fulfil / 25, (n) => n.state.stress / 25]
+    const ms = ks.map(mean)
+    const sds = ks.map((k, i) => sd(k, ms[i]))
+    spread[d] = sds[0] + sds[1] * 0.5
+    const dev = list.map((n) => ({ n, v: Math.sqrt(ks.reduce((a, k, i) => a + ((k(n) - ms[i]) / sds[i]) ** 2, 0) / 3) }))
+    dev.sort((a, b) => a.v - b.v)
+    let acc = 0
+    for (const { n } of dev) {
+      acc += n.p
+      frac.set(n.id, acc / tot)
+    }
+  }
+  const maxSpread = Math.max(...depths.map((d) => spread[d] ?? 0), 1e-6)
+
+  // The lens: each event pushes the story toward its theme; the push fades with time.
+  const vec = new Map([[focus, { x: 0, y: 0 }]])
+  const angleOf = new Map([[focus, LENSES[0].angle]])
+  const order = inside.slice().sort((a, b) => tree.nodes[a].depth - tree.nodes[b].depth)
+  for (const id of order) {
+    if (id === focus) continue
+    const n = tree.nodes[id]
+    const pv = vec.get(n.parent) ?? { x: 0, y: 0 }
+    const pn = tree.nodes[n.parent]
+    let lens = EVENT_LENS[n.event?.id]
+    if (n.notes.length) lens = 'strain'
+    const impact = lens
+      ? 0.3 + Math.abs(Math.log(n.state.wealth / pn.state.wealth)) + Math.abs(n.state.fulfil - pn.state.fulfil) / 30 + Math.abs(n.state.stress - pn.state.stress) / 30
+      : 0
+    const a = lens ? LENS_ANGLE[lens] : 0
+    const v = { x: pv.x * 0.8 + Math.cos(a) * impact, y: pv.y * 0.8 + Math.sin(a) * impact }
+    vec.set(id, v)
+    angleOf.set(id, Math.hypot(v.x, v.y) > 0.05 ? Math.atan2(v.y, v.x) : (angleOf.get(n.parent) ?? LENSES[0].angle))
+  }
+
+  const maxP = {}
+  for (const id of inside) maxP[tree.nodes[id].depth] = Math.max(maxP[tree.nodes[id].depth] ?? 0, tree.nodes[id].p)
+  const nodes = []
+  const links = []
+  const slices = {}
+  for (const id of inside) {
+    const n = tree.nodes[id]
+    const y = yOf(n)
+    const isNow = id === focus
+    const fr = isNow ? 0 : n.depth === first ? 1 : 0.08 + 0.92 * frac.get(id)
+    const width = n.depth === first ? 1 : 0.45 + 0.55 * ((spread[n.depth] ?? 0) / maxSpread)
+    const r = isNow ? 0 : n.depth === first ? envelope(y) * 1.5 : envelope(y) * width * fr
+    const a = angleOf.get(id)
+    const rel = Math.sqrt(n.p / maxP[n.depth])
+    const on = sel.has(id)
+    const bright = isNow || on ? 1 : 0.08 + 0.92 * rel
+    nodes.push({
+      id, kind: 'reality', n, x: r * Math.cos(a), y, z: r * Math.sin(a),
+      color: on && !isNow ? '#ffffff' : dim(colorOf(n), bright), bright,
+      val: isNow ? 3.5 : n.depth === first ? 3.2 : on ? 2.6 : 0.25 + 3 * rel,
+      pivot: n.depth === first,
+    })
+    if (!isNow) {
+      ;(slices[n.depth] ??= []).push({ id, a, fr, color: colorOf(n), p: n.p, rel })
+      const path = on && sel.has(n.parent)
+      links.push({
+        source: n.parent, target: id, kind: 'reality',
+        color: path ? '#ffffff' : dim(colorOf(n), bright * 0.85), width: path ? 1.6 : 0.08 + 2 * rel * rel,
+      })
+    }
+  }
+
+  // Root drivers in the upper cone, funnelling into Now.
+  const tiers = {}
+  for (const g of drivers) {
+    const tier = DRIVER_TIER[g.id] ?? 1
+    for (const v of g.vars) if (v.on) (tiers[tier] ??= []).push({ ...v, color: g.color, group: g.title })
+  }
+  for (const [tier, list] of Object.entries(tiers)) {
+    const y = 26 + (Number(tier) - 1) * 34
+    const r = envelope(y) * 0.92
+    list.forEach((v, i) => {
+      const a = (i / list.length) * Math.PI * 2 + Number(tier) * 0.35
+      const strength = v.kind === 'choice' ? 0.6 : Math.abs((v.value ?? 50) - 50) / 50
+      const id = `hg:var:${v.key}`
+      nodes.push({
+        id, kind: 'driver', key: v.key, label: v.label, group: v.group, value: v.value, choice: v.kind === 'choice' ? v.choiceLabel : null,
+        x: r * Math.cos(a), y, z: r * Math.sin(a), val: 0.6 + strength * 3, color: v.color, bright: 1,
+      })
+      links.push({ source: id, target: focus, kind: 'driver', color: dim(v.color, 0.25 + 0.45 * strength), width: 0.15 + strength * 0.9 })
+    })
+  }
+
+  const rings = depths.filter((d) => d !== f.depth).map((d) => {
+    const y = yOf({ depth: d, t: tree.steps[d] })
+    const width = d === first ? 1 : 0.45 + 0.55 * ((spread[d] ?? 0) / maxSpread)
+    return { d, y, r: envelope(y) * width + 4, label: tree.labels[d] }
   })
-  // The narrowest point after the start: the neck.
-  const width = cone.map((c) => c.y90 - c.y10)
-  const base = buildTreeView({ tree, ids, focus, selected, zMode: 'fulfil', mode: 'cone' })
-  const marks = milestones.filter((m) => m.at > (times[0] ?? 0) && m.at <= h)
+  const tierRings = Object.keys(tiers).map((tier) => ({ y: 26 + (Number(tier) - 1) * 34, r: envelope(26 + (Number(tier) - 1) * 34) * 0.92 + 3 }))
   const decor = () => {
     const g = new THREE.Group()
-    for (const m of marks) {
-      const i = times.findIndex((t) => t >= m.at)
-      const c = cone[Math.max(0, i)]
+    const circle = (y, r, color, opacity) => {
       const pts = []
-      for (let j = 0; j <= 48; j++) {
-        const a = (j / 48) * Math.PI * 2
-        pts.push(new THREE.Vector3(X(m.at, h), (c.y10 + c.y90) / 2 + ((c.y90 - c.y10) / 2 + 6) * Math.cos(a), (c.z10 + c.z90) / 2 + ((c.z90 - c.z10) / 2 + 6) * Math.sin(a)))
-      }
-      g.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: 0x9f86c9 })))
-      g.add(sprite(`◆ ${m.label || MILESTONE_KINDS[m.kind]?.name}`, 4.6, '#a98fd0', new THREE.Vector3(X(m.at, h), c.y90 + 18, 0)))
+      for (let j = 0; j <= 72; j++) pts.push(new THREE.Vector3(r * Math.cos((j / 72) * Math.PI * 2), y, r * Math.sin((j / 72) * Math.PI * 2)))
+      g.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color, transparent: true, opacity })))
     }
-    tree.steps.forEach((t, d) => {
-      if (t < times[0] - 1e-9) return
-      g.add(sprite(tree.labels[d], 4.2, '#7f8aa3', new THREE.Vector3(X(t, h), Math.min(...cone.map((c) => c.y10)) - 16, 0)))
-    })
+    // The hyperboloid skin: a faint surface from the top tier to the base.
+    const yTop = tierRings.length ? Math.max(...tierRings.map((t) => t.y)) + 10 : 30
+    const yBot = rings.length ? Math.min(...rings.map((r) => r.y)) - 6 : -200
+    const SEG = 48
+    const ROWS = 40
+    const verts = []
+    for (let i = 0; i <= ROWS; i++) {
+      const y = yTop + ((yBot - yTop) * i) / ROWS
+      const r = envelope(y) + 5
+      for (let j = 0; j < SEG; j++) verts.push(r * Math.cos((j / SEG) * Math.PI * 2), y, r * Math.sin((j / SEG) * Math.PI * 2))
+    }
+    const index = []
+    for (let i = 0; i < ROWS; i++) {
+      for (let j = 0; j < SEG; j++) {
+        const a = i * SEG + j
+        const b = i * SEG + ((j + 1) % SEG)
+        index.push(a, a + SEG, b, b, a + SEG, b + SEG)
+      }
+    }
+    const geo = new THREE.BufferGeometry()
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3))
+    geo.setIndex(index)
+    g.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0x4da3ff, transparent: true, opacity: 0.045, side: THREE.DoubleSide, depthWrite: false })))
+    // Time slices.
+    for (const ring of rings) {
+      circle(ring.y, ring.r, 0x5a6890, 0.55)
+      g.add(sprite(ring.label, 4, '#8b94a8', new THREE.Vector3(ring.r + 10, ring.y, 0)))
+    }
+    for (const t of tierRings) circle(t.y, t.r, 0x3a4260, 0.5)
+    circle(0, R_WAIST + 2, 0xe8ecf5, 0.5)
+    // Milestones every reality passes through.
+    for (const m of milestones) {
+      if (m.at <= f.t || m.at > h) continue
+      const y = -(22 + (T(m.at) - T(tree.steps[first])) * 0.95)
+      circle(y, envelope(y) + 8, 0x9f86c9, 0.9)
+      g.add(sprite(`◆ ${m.label || MILESTONE_KINDS[m.kind]?.name}`, 4.2, '#a98fd0', new THREE.Vector3(-(envelope(y) + 20), y, 0)))
+    }
+    // Lens wedges: boundary lines down the lower cone, names at the rim.
+    for (const l of LENSES) {
+      const edge = l.angle - Math.PI / 4
+      const pts = []
+      for (let i = 0; i <= 24; i++) {
+        const y = -6 + ((yBot + 6) * i) / 24
+        const r = envelope(y) + 5
+        pts.push(new THREE.Vector3(r * Math.cos(edge), y, r * Math.sin(edge)))
+      }
+      g.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: 0x39425c, transparent: true, opacity: 0.7 })))
+      const rr = envelope(yBot) + 16
+      g.add(sprite(l.name, 4.4, '#aab3c5', new THREE.Vector3(rr * Math.cos(l.angle), yBot - 8, rr * Math.sin(l.angle))))
+    }
+    g.add(sprite('Root drivers', 4.4, '#aab3c5', new THREE.Vector3(0, yTop + 12, 0)))
     return g
   }
-  return { nodes: base.nodes, links: base.links, decor, cone, width, camera: { x: -40, y: 60, z: 380 } }
+  return {
+    nodes, links, decor, slices, lenses: LENSES,
+    sliceLabels: Object.fromEntries(rings.map((r) => [r.d, r.label])),
+    camera: { x: 0.35, y: 0.32, z: 1 },
+  }
 }
