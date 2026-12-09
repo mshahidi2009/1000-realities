@@ -69,6 +69,16 @@ const VIEWS = [
   ['web', 'Causal web', 'What drives what: variables, events, traps and outcomes', 'Diagrams'],
 ]
 const VIEW_KEYS = VIEWS.map(([k]) => k)
+// Each variable section has its own colour for its switches, sliders and choices.
+// Scenario types name their sections differently, so each name maps to the section it plays.
+const EMERALD = '#22c55e', LIME = '#84d94c', AZURE = '#3b82f6', SKY = '#5aa9ff', SAGE = '#5fbf8f'
+const GROUP_COLORS = {
+  personal: EMERALD, you: EMERALD,
+  engine: LIME, decision: LIME, bond: LIME, plan: LIME, path: LIME,
+  arena: AZURE,
+  chaos: SKY, world: SKY,
+  mine: SAGE,
+}
 const AXES_VIEWS = ['strands', 'all', 'cone']
 const DEPTH_VIEWS = ['strands', 'all', 'cone', 'radial']
 const LAYOUTS = {
@@ -998,7 +1008,7 @@ function VariablesPanel({ values, onChange, groups, words, scenario, onScenario,
         </section>
       )}
       {groups.map((g) => (
-        <details key={g.id} open>
+        <details key={g.id} open className="var-group" style={{ '--g': GROUP_COLORS[g.id] ?? '#b26bff' }}>
           <summary>
             <span>{g.title}</span>
             <small>{g.subtitle}</small>
