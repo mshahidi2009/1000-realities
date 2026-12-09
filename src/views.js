@@ -116,7 +116,9 @@ export function buildTreeView({ tree, ids, focus, selected, zMode, mode }) {
   anc.forEach((id) => addReality(id, 1, tree.nodes[id].depth === 0 ? 4 : 2.5))
   chain(anc, PATH, 1.4)
 
-  if (mode === 'strands') {
+  // In Cone view the same bundles are drawn as small dots, so there is something to click.
+  if (mode === 'strands' || mode === 'cone') {
+    const cone = mode === 'cone'
     const base = tree.nodes[focus].p
     const bundles = new Map()
     const keyOf = (id) => (ancSet.has(id) ? id : `b:${tree.nodes[id].depth}:${tree.nodes[id].archetype}`)
@@ -141,11 +143,11 @@ export function buildTreeView({ tree, ids, focus, selected, zMode, mode }) {
     for (const b of bundles.values()) maxShare[b.depth] = Math.max(maxShare[b.depth] ?? 0, b.p)
     for (const b of bundles.values()) {
       const share = b.p / base
-      const bright = 0.3 + 0.7 * Math.sqrt(b.p / maxShare[b.depth])
+      const bright = (cone ? 0.45 : 1) * (0.3 + 0.7 * Math.sqrt(b.p / maxShare[b.depth]))
       nodes.set(b.id, {
         id: b.id, kind: 'bundle', b: { ...b, share },
         x: b.sx / b.p, y: b.sy / b.p, z: b.sz / b.p,
-        color: dim(ARCHETYPES[b.archetype].color, bright), val: 1.5 + share * 70, bright,
+        color: dim(ARCHETYPES[b.archetype].color, bright), val: cone ? 0.8 + share * 12 : 1.5 + share * 70, bright,
       })
     }
     // Labels for the strands at the horizon: nudge apart any that would overlap.
@@ -158,7 +160,7 @@ export function buildTreeView({ tree, ids, focus, selected, zMode, mode }) {
     }
     // One link per (strand -> strand), as thick as the share of realities flowing along it.
     const flows = new Map()
-    for (const id of ids) {
+    for (const id of cone ? [] : ids) {
       if (ancSet.has(id)) continue
       const n = tree.nodes[id]
       if (!n.parent || !ids.includes(n.parent)) continue

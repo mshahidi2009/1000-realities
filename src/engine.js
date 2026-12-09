@@ -81,7 +81,7 @@ function normalise(vars) {
 // w(v, s, t) is how likely the event is; apply(s, v, r, note) changes the state.
 // r() is a seeded random number; note(label, text) records a second-order trap.
 
-const EVENTS = [
+export const EVENTS = [
   { id: 'steady', label: 'Steady progress', text: 'Nothing dramatic. The work simply compounds.',
     w: () => 2.4,
     apply: (s, v, r) => { s.wealth *= 1.04 + 0.06 * r(); s.fulfil += 2 } },
@@ -289,7 +289,8 @@ function initialState(v) {
 
 // ---------- growing the tree ----------
 
-export function grow(vars, seed, forks = {}, horizon = HORIZON.def) {
+// words: the scenario's own names for events and traps (see variables.js).
+export function grow(vars, seed, forks = {}, horizon = HORIZON.def, words = {}) {
   const STEPS = stepsFor(horizon)
   const labels = STEPS.map(timeLabel)
   const nodes = {}
@@ -323,7 +324,7 @@ export function grow(vars, seed, forks = {}, horizon = HORIZON.def) {
       const cr = rngFor(seed, childId + ':step')
       const s = { ...state }
       const childNotes = []
-      const note = (label, text) => childNotes.push({ label, text })
+      const note = (label, text) => childNotes.push({ label: words.notes?.[label] ?? label, text })
       drift(s, v, dt, t)
       e.apply(s, v, cr, note)
       rules(s, v, t, cr, note)
@@ -333,7 +334,7 @@ export function grow(vars, seed, forks = {}, horizon = HORIZON.def) {
       s.n += 1
       node.children.push(childId)
       visit(childId, id, depth + 1, s, effVars, branching, p * (w / total), w / total,
-        { id: e.id, label: e.label, text: e.text }, childNotes, w / all, pathP * (w / all))
+        { id: e.id, label: words.events?.[e.id]?.label ?? e.label, text: words.events?.[e.id]?.text ?? e.text }, childNotes, w / all, pathP * (w / all))
     })
   }
 
@@ -434,7 +435,7 @@ const TRAPS = [
     active: (v) => v.runway < 0.25 },
 ]
 
-export function causalWeb(vars, horizon, varDefs) {
+export function causalWeb(vars, horizon, varDefs, words = {}) {
   const v = normalise(vars)
   const t = horizon * 0.2
   const base = initialState(v)
@@ -476,7 +477,7 @@ export function causalWeb(vars, horizon, varDefs) {
       fulfil: (s.fulfil - base.fulfil) / 4,
       runway: (s.runway - base.runway) / 3,
     }
-    nodes.push({ id: `ev-${e.id}`, kind: 'event', label: e.label, level: 1, weight: now[e.id] ?? 0 })
+    nodes.push({ id: `ev-${e.id}`, kind: 'event', label: words.events?.[e.id]?.label ?? e.label, level: 1, weight: now[e.id] ?? 0 })
     for (const [k] of STATE_NODES) {
       if (Math.abs(eff[k]) >= 1.5) links.push({ source: `ev-${e.id}`, target: `st-${k}`, sign: Math.sign(eff[k]), strength: Math.min(0.2, Math.abs(eff[k]) * 0.03) })
     }
@@ -484,7 +485,7 @@ export function causalWeb(vars, horizon, varDefs) {
   }
 
   for (const tr of TRAPS) {
-    nodes.push({ id: tr.id, kind: 'trap', label: tr.label, level: 1, active: tr.active(v) })
+    nodes.push({ id: tr.id, kind: 'trap', label: words.traps?.[tr.id] ?? tr.label, level: 1, active: tr.active(v) })
     for (const [k, sign] of tr.from) links.push({ source: `var-${k}`, target: tr.id, sign, strength: 0.08, trap: true })
     for (const [k, sign] of tr.to) links.push({ source: tr.id, target: `st-${k}`, sign, strength: 0.08, trap: true })
   }

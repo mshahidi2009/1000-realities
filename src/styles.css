@@ -166,3 +166,29 @@ body.resizing canvas { pointer-events: none; }
 .muted.small { font-size: 11.5px; margin: -2px 0 8px; }
 .dist-bar { position: relative; }
 .dist-bar b { position: absolute; top: 0; bottom: 0; background: rgba(255, 255, 255, 0.28); border-radius: 3px; }
+
+/* ---------- your scenario ---------- */
+.scenario {
+  margin: 0 0 14px; padding: 12px; border: 1px solid #3a2a5c; border-radius: 10px;
+  background: linear-gradient(180deg, rgba(178, 107, 255, 0.10), rgba(178, 107, 255, 0.03));
+}
+.sc-title { display: block; color: #e3c8ff; font-weight: 650; margin-bottom: 6px; }
+.sc-sub { display: block; color: #8b94a8; margin: 10px 0 6px; }
+.scenario .note { display: block; margin-top: 6px; color: #8b94a8; }
+.sc-actions { display: flex; align-items: center; gap: 10px; margin-top: 10px; flex-wrap: wrap; }
+.sc-actions .chip.on { border-color: #b26bff; color: #e3c8ff; }
+input.text {
+  width: 100%; box-sizing: border-box; background: #0b0f1a; border: 1px solid #262e45; border-radius: 7px;
+  color: #e6e9f0; font: inherit; padding: 7px 9px; outline: none;
+}
+input.text:focus { border-color: #b26bff; }
+input.text.inline { padding: 3px 6px; font-size: 12px; }
+.var-head input.text.inline { flex: 1; margin-right: 8px; }
+.ends.edit { gap: 6px; margin-top: 3px; }
+.ends.edit input.text.inline { font-size: 11px; color: #8b94a8; }
+.ends.edit input.right { text-align: right; }
+.events-edit input.text { margin-bottom: 5px; font-size: 12px; padding: 5px 8px; }
+.factors .eff { font-size: 10px; width: 12px; flex: none; }
+.factors .eff.up { color: #2fe0b0; }
+.factors .eff.down { color: #ff4d5e; }
+.factors .eff.trap { color: #b26bff; }
