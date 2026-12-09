@@ -8,7 +8,11 @@ import {
   ARCHETYPE_ORDER,
   EVENTS,
   HORIZON,
+  MILESTONE_KINDS,
+  bottleneckEffects,
+  trajectories,
   horizonLabel,
+  timeLabel,
   causalWeb,
   grow,
   outcomes,
@@ -31,6 +35,7 @@ import {
   webNodeColor,
 } from './views.js'
 import { buildGalaxy, buildLanes, buildRadial, buildRiver } from './layouts.js'
+import { buildBraid, buildCoral, buildHourglass, buildTerrain } from './shapes.js'
 
 const STORAGE_KEY = '1000-realities:v1'
 const LAYOUT_KEY = '1000-realities:layout:v1'
@@ -55,6 +60,10 @@ const VIEWS = [
   ['cone', 'Cone', 'Cone of plausibility: best, most likely and worst cases over time', '3D maps'],
   ['radial', 'Radial mind map', 'Now at the centre, futures branching outward, rings for time', '3D maps'],
   ['galaxy', 'Galaxy of outcomes', 'Endings grouped into constellations by outcome', '3D maps'],
+  ['terrain', 'Topography', 'A landscape of probability: likely futures carve valleys, rare rewards stand as peaks', '3D maps'],
+  ['coral', 'Coral reef', 'Bundled where little changes, fracturing at hinge moments, dead-ending at collapse', '3D maps'],
+  ['hourglass', 'Hourglass', 'The cone of possibilities, pinching at milestones every reality passes through', '3D maps'],
+  ['braid', 'Braided river', 'Fine-grained runs: strands split apart and merge back into channels', 'Diagrams'],
   ['river', 'Flow river', 'How realities flow between outcomes over time', 'Diagrams'],
   ['lanes', 'Timeline lanes', 'One lane per outcome, with the events and traps that lead there', 'Diagrams'],
   ['web', 'Causal web', 'What drives what: variables, events, traps and outcomes', 'Diagrams'],
@@ -62,7 +71,12 @@ const VIEWS = [
 const VIEW_KEYS = VIEWS.map(([k]) => k)
 const AXES_VIEWS = ['strands', 'all', 'cone']
 const DEPTH_VIEWS = ['strands', 'all', 'cone', 'radial']
-const LAYOUTS = { radial: buildRadial, river: buildRiver, galaxy: buildGalaxy, lanes: buildLanes }
+const LAYOUTS = {
+  radial: buildRadial, river: buildRiver, galaxy: buildGalaxy, lanes: buildLanes,
+  terrain: buildTerrain, coral: buildCoral, braid: buildBraid, hourglass: buildHourglass,
+}
+// Views drawn from fine-grained runs rather than the tree, and how many runs each uses.
+const RUN_VIEWS = { terrain: 1500, braid: 700, hourglass: 1200 }
 const ANIM_MS = 450
 
 const pct = (p) => (p >= 0.1 ? `${(p * 100).toFixed(0)}%` : p >= 0.001 ? `${(p * 100).toFixed(1)}%` : `${(p * 100).toFixed(2)}%`)
@@ -98,6 +112,10 @@ export default function App() {
   const [scenario, setScenario] = useState(initial.scenario)
   const words = useMemo(() => resolveWords(scenario, EVENTS), [scenario])
   const metric = words.metric
+  const milestones = useMemo(
+    () => (scenario.milestones ?? []).filter((m) => m.at > 0 && m.at <= horizon).sort((a, b) => a.at - b.at),
+    [scenario.milestones, horizon]
+  )
   // What the simulation actually uses: follows the sliders after a brief pause.
   const [committed, setCommitted] = useState({ vars: initial.vars, forks: initial.forks, horizon: initial.horizon })
   const [focusId, setFocusId] = useState('r')
@@ -140,8 +158,8 @@ export default function App() {
   const tree = useMemo(() => {
     const lev = (vals) => toLevers(words, valuesFor(words, vals))
     const forkLevers = Object.fromEntries(Object.entries(committed.forks).map(([id, f]) => [id, lev(f)]))
-    return grow(lev(committed.vars), seed, forkLevers, committed.horizon, words)
-  }, [committed, seed, words])
+    return grow(lev(committed.vars), seed, forkLevers, committed.horizon, words, milestones)
+  }, [committed, seed, words, milestones])
 
   const focus = nearest(tree, focusId)
   const selected = nearest(tree, selectedId)
@@ -166,11 +184,30 @@ export default function App() {
 
   // ---------- what the map draws ----------
 
+  // Fine-grained runs from the focused point, for the terrain, braid and hourglass.
+  const traj = useMemo(() => {
+    if (!RUN_VIEWS[view]) return null
+    const f = tree.nodes[focus]
+    return trajectories({ levers: f.vars, state: f.state, t0: f.t, horizon: tree.horizon, seed, runs: RUN_VIEWS[view], n: 36, milestones })
+  }, [view, tree, focus, seed, milestones])
+
+  // Which variables matter before the first milestone, and which still matter after it.
+  const effects = useMemo(() => {
+    if (view !== 'hourglass' || !milestones.length) return null
+    return {
+      milestone: milestones[0],
+      rows: bottleneckEffects({
+        values: valuesFor(words, committed.vars), varDefs: words.vars, toLevers: (x) => toLevers(words, x),
+        horizon: committed.horizon, seed, milestone: milestones[0], milestones,
+      }).slice(0, 6),
+    }
+  }, [view, milestones, words, committed, seed])
+
   const treeData = useMemo(() => {
     if (view === 'web') return null
-    if (LAYOUTS[view]) return LAYOUTS[view]({ tree, ids: visibleIds, focus, selected, zMode })
+    if (LAYOUTS[view]) return LAYOUTS[view]({ tree, ids: visibleIds, focus, selected, zMode, traj, metric, milestones })
     return buildTreeView({ tree, ids: visibleIds, focus, selected, zMode, mode: view })
-  }, [tree, visibleIds, focus, selected, zMode, view])
+  }, [tree, visibleIds, focus, selected, zMode, view, traj, metric, milestones])
 
   const web = useMemo(() => {
     const w = causalWeb(valuesFor(words, committed.vars), committed.horizon, words.vars.filter((v) => v.on), words, (x) => toLevers(words, x))
@@ -223,7 +260,10 @@ export default function App() {
   }, [view])
 
   // The cone of plausibility, drawn into the scene in Cone view.
-  const cone = useMemo(() => (view === 'cone' ? coneStats({ tree, ids: visibleIds, zMode }) : null), [view, tree, visibleIds, zMode])
+  const cone = useMemo(
+    () => (view === 'cone' ? coneStats({ tree, ids: visibleIds, zMode }) : view === 'hourglass' ? treeData?.cone : null),
+    [view, tree, visibleIds, zMode, treeData]
+  )
   useEffect(() => {
     const fg = fgRef.current
     if (!fg || !cone) return
@@ -262,7 +302,7 @@ export default function App() {
   }, [])
   useEffect(() => {
     if (!bloom.current) return
-    const soft = view === 'web' || view === 'lanes'
+    const soft = view === 'web' || view === 'lanes' || view === 'terrain'
     bloom.current.strength = soft ? 0.22 : view === 'river' ? 0.45 : 0.75
     bloom.current.threshold = soft ? 0.6 : 0.35
   }, [view])
@@ -379,6 +419,8 @@ export default function App() {
     if (editingFork === id) setEditingFork(null)
   }
 
+  const onScenarioMilestones = (f) => setScenario((sc) => ({ ...sc, milestones: f(sc.milestones ?? []) }))
+
   // The variables panel edits the base settings, or the what-if being edited.
   const editingVars = valuesFor(words, editingFork && forks[editingFork] ? forks[editingFork] : vars)
   const setVar = (key, value) => {
@@ -443,9 +485,15 @@ export default function App() {
         sp.position.y = g.labelDy ?? 0
         return sp
       }
+      if (g.kind === 'channel') return null
       const n = g.n
       const isSel = n.id === selected
       const isFocus = n.id === focus
+      if (g.hinge && !isSel) {
+        const sp = sprite(`⚡ Hinge · ${g.hinge.label}`, 4.2, '#ffe2a0', 'rgba(20,24,38,0.75)')
+        sp.position.y = 9
+        return sp
+      }
       if (!isSel && !isFocus && !n.forked) return null
       const text = n.forked && !isSel && !isFocus ? '◆ what-if' : n.depth === 0 ? 'Now' : `${tree.labels[n.depth]} · ${n.event.label}`
       const sp = sprite(text, isSel ? 5 : 4, isSel ? '#ffffff' : n.forked ? '#e3c8ff' : '#c9d0de', isSel ? 'rgba(20,24,38,0.85)' : null)
@@ -479,6 +527,11 @@ export default function App() {
           <span style="color:#7f8aa3">Click to see the most likely reality with it</span></div>`
       }
       if (g.kind === 'bar' && g.b.archetype === 'origin') return '<b>Where every reality begins</b>'
+      if (g.kind === 'channel') {
+        const a = ARCHETYPES[g.archetype]
+        return `<div class="tip"><b>A channel</b> around ${esc(timeLabel(g.when))}<br>${pct(g.share)} of runs pass through here; most go on to <span style="color:${a.color}">${esc(a.name)}</span><br>
+          <span style="color:#7f8aa3">Click to see a likely reality near here</span></div>`
+      }
       if (g.kind === 'bundle' || g.kind === 'bar') {
         const a = ARCHETYPES[g.b.archetype]
         return `<div class="tip"><b style="color:${a.color}">${esc(a.name)}</b> at ${esc(tree.labels[g.b.depth])}<br>
@@ -488,10 +541,15 @@ export default function App() {
       const n = g.n
       const a = ARCHETYPES[n.archetype]
       if (n.depth === 0) return '<b>Now</b><br>Where every reality begins'
+      const extra = g.hinge
+        ? `<br><span style="color:#ffe2a0">⚡ A hinge: what happens next swings the odds of how this ends by ${Math.round(g.hinge.score * 100)} points</span>`
+        : g.dead
+          ? '<br><span style="color:#ff8a95">A dead end: this reality collapses and branches no further</span>'
+          : ''
       return `<div class="tip"><b>${esc(tree.labels[n.depth])}</b> · ${esc(n.event.label)}<br>
         <span style="color:${a.color}">● ${esc(a.name)}</span><br>
         ${esc(words.metric)} ×${n.state.wealth.toFixed(1)} · Fulfilment ${n.state.fulfil.toFixed(0)} · Stress ${n.state.stress.toFixed(0)}<br>
-        This step: ${pct(n.stepP)} likely${n.notes.length ? `<br><span style="color:#ff8a95">⚠ ${esc(n.notes[0].label)}</span>` : ''}</div>`
+        This step: ${pct(n.stepP)} likely${extra}${n.notes.length ? `<br><span style="color:#ff8a95">⚠ ${esc(n.notes[0].label)}</span>` : ''}</div>`
     },
     [tree, view, words]
   )
@@ -540,6 +598,8 @@ export default function App() {
               : null
           }
           horizon={horizon}
+          milestones={scenario.milestones ?? []}
+          onMilestones={(f) => onScenarioMilestones(f)}
           onHorizon={(h) => {
             setHorizon(h)
             setSprout({ root: 'r', depth: 0 })
@@ -590,8 +650,21 @@ export default function App() {
             // Cone view now has a dot per strand, so fitting the nodes frames the cone too,
             // whatever the width of the map.
             // Flat diagrams are read head-on.
-            if (treeData?.flat) fgRef.current?.cameraPosition({ x: 0, y: 0, z: 420 }, { x: 0, y: 0, z: 0 }, 0)
-            fgRef.current?.zoomToFit(700, view === 'cone' ? 45 : 30)
+            // zoomToFit always looks straight down the z axis. Layouts with their own
+            // viewing angle fit first, then swing the camera round to that angle.
+            const fg = fgRef.current
+            const pad = view === 'cone' ? 45 : 30
+            const cam = treeData?.camera
+            if (!fg) return
+            if (!cam) {
+              fg.zoomToFit(700, pad)
+              return
+            }
+            fg.zoomToFit(0, pad)
+            const t = fg.controls().target.clone()
+            const d = fg.camera().position.distanceTo(t) * 1.35
+            const dir = new THREE.Vector3(cam.x, cam.y, cam.z).normalize()
+            fg.cameraPosition({ x: t.x + dir.x * d, y: t.y + dir.y * d, z: t.z + dir.z * d }, t, 700)
           }}
         />
 
@@ -656,6 +729,25 @@ export default function App() {
           </div>
         </header>
 
+        {effects && (
+          <div className="effects-card">
+            <h4>What matters before and after ◆ {effects.milestone.label || MILESTONE_KINDS[effects.milestone.kind]?.name}</h4>
+            <div className="effects-key">
+              <span><i className="before" /> before it</span>
+              <span><i className="after" /> at the horizon</span>
+            </div>
+            {effects.rows.map((r) => (
+              <div className="effects-row" key={r.key}>
+                <span className="effects-name">{r.label}</span>
+                <span className="effects-bars">
+                  <i className="before" style={{ width: `${r.before * 100}%` }} />
+                  <i className="after" style={{ width: `${r.after * 100}%` }} />
+                </span>
+              </div>
+            ))}
+            <small>A short purple bar with a long gold one: it matters later. Long purple, short gold: the milestone washes it out.</small>
+          </div>
+        )}
         {view === 'web' ? (
           <div className="legend">
             {[
@@ -682,7 +774,17 @@ export default function App() {
               </span>
             ))}
             <span className="hint">
-              {view === 'strands'
+              {view === 'terrain'
+                ? 'Valleys = where most realities end up · peaks = rare, high-reward realities · contour lines show probability · click a dot'
+                : view === 'coral'
+                  ? 'Branches stay bundled when little changes · ⚡ hinges are where the odds snap · dark red tips are dead ends · click any reality'
+                  : view === 'braid'
+                    ? 'Each faint thread is one fine-grained run · thick channels are where runs keep merging back to · click a channel'
+                    : view === 'hourglass'
+                      ? milestones.length
+                        ? 'The cone pinches at each ◆ milestone, then fans out again · gold = best case, blue = most likely, red = worst case'
+                        : 'No milestones yet: add one in the Variables panel to see where every reality is forced through the same neck'
+                      : view === 'strands'
                 ? 'Strand thickness = share of realities · white = the selected reality · click a strand to see its most likely reality'
                 : view === 'radial'
                   ? 'Now at the centre · each ring is a point in time · wedge width and brightness = probability · click any reality'
@@ -749,7 +851,7 @@ export default function App() {
 
 // ---------- left: the variables ----------
 
-function VariablesPanel({ values, onChange, groups, words, scenario, onScenario, editingFork, onStopEditing, onHide, onReset, horizon, onHorizon }) {
+function VariablesPanel({ values, onChange, groups, words, scenario, onScenario, editingFork, onStopEditing, onHide, onReset, horizon, onHorizon, milestones, onMilestones }) {
   const [editWords, setEditWords] = useState(false)
   const setCustom = (kind, key, patch) =>
     onScenario((sc) => {
@@ -848,6 +950,53 @@ function VariablesPanel({ values, onChange, groups, words, scenario, onScenario,
         </div>
         {editingFork && <small className="note">The horizon applies to the whole tree. Change it in the base settings.</small>}
       </section>
+      {!editingFork && (
+        <section className="milestones" title="Moments every reality passes through at the same time. They pinch the spread of futures, like the neck of an hourglass.">
+          <div className="var-head">
+            <label>Milestones</label>
+            <small className="muted">every reality passes through</small>
+          </div>
+          {milestones.map((m) => (
+            <div className="milestone" key={m.id}>
+              <div className="var-head">
+                <input
+                  className="text inline"
+                  placeholder="e.g. Funding round, Graduation"
+                  value={m.label}
+                  onChange={(e) => onMilestones((ms) => ms.map((x) => (x.id === m.id ? { ...x, label: e.target.value } : x)))}
+                />
+                <output>{m.at > horizon ? 'beyond horizon' : timeLabel(m.at)}</output>
+              </div>
+              <input
+                type="range"
+                min={0.25}
+                max={horizon}
+                step={0.25}
+                value={Math.min(m.at, horizon)}
+                onChange={(e) => onMilestones((ms) => ms.map((x) => (x.id === m.id ? { ...x, at: Number(e.target.value) } : x)))}
+              />
+              <div className="milestone-foot">
+                <select value={m.kind} onChange={(e) => onMilestones((ms) => ms.map((x) => (x.id === m.id ? { ...x, kind: e.target.value } : x)))}>
+                  {Object.entries(MILESTONE_KINDS).map(([k, v]) => (
+                    <option key={k} value={k}>
+                      {v.name}
+                    </option>
+                  ))}
+                </select>
+                <button className="link small" onClick={() => onMilestones((ms) => ms.filter((x) => x.id !== m.id))}>
+                  Remove
+                </button>
+              </div>
+            </div>
+          ))}
+          <button
+            className="chip add"
+            onClick={() => onMilestones((ms) => [...ms, { id: `m-${Date.now().toString(36)}`, label: '', kind: 'filter', at: Math.max(0.25, Math.round(horizon * 0.3 * 4) / 4) }])}
+          >
+            + Add a milestone
+          </button>
+        </section>
+      )}
       {groups.map((g) => (
         <details key={g.id} open>
           <summary>

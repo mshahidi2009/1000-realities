@@ -291,10 +291,35 @@ function initialState(v) {
   }
 }
 
+// ---------- milestones ----------
+// A milestone is a moment every reality passes through at the same time: a
+// make-or-break test, a shared shock, or a life milestone. It squeezes the
+// spread of realities (the neck of an hourglass); afterwards they fan out again.
+
+export const MILESTONE_KINDS = {
+  filter: { name: 'Make-or-break test', keep: 0.3, text: 'Every reality passes through this test, whatever path led here.' },
+  shock: { name: 'Shared shock', keep: 0.5, text: 'This hits every reality at once.' },
+  milestone: { name: 'Life milestone', keep: 0.45, text: 'Every reality reaches this milestone, and it resets the board.' },
+}
+
+function applyMilestone(s, m, t, note) {
+  const kind = MILESTONE_KINDS[m.kind] ?? MILESTONE_KINDS.filter
+  const base = 0.085 * t
+  s.wealth = Math.exp(base + (Math.log(s.wealth) - base) * kind.keep)
+  s.fulfil = 52 + (s.fulfil - 52) * (kind.keep + 0.2)
+  s.stress = 40 + (s.stress - 40) * (kind.keep + 0.2)
+  if (m.kind === 'shock') { s.wealth *= 0.75; s.stress += 15 }
+  if (m.kind === 'milestone') { s.fulfil += 6; s.energy += 10 }
+  note(m.label || kind.name, kind.text)
+}
+
+// Milestones that fall in (t0, t1].
+const due = (milestones, t0, t1) => milestones.filter((m) => m.at > t0 && m.at <= t1)
+
 // ---------- growing the tree ----------
 
 // words: the scenario's own names for events and traps (see variables.js).
-export function grow(vars, seed, forks = {}, horizon = HORIZON.def, words = {}) {
+export function grow(vars, seed, forks = {}, horizon = HORIZON.def, words = {}, milestones = []) {
   const STEPS = stepsFor(horizon)
   const labels = STEPS.map(timeLabel)
   const nodes = {}
@@ -332,6 +357,7 @@ export function grow(vars, seed, forks = {}, horizon = HORIZON.def, words = {}) 
       drift(s, v, dt, t)
       e.apply(s, v, cr, note)
       rules(s, v, t, cr, note)
+      for (const m of due(milestones, STEPS[depth], t)) applyMilestone(s, m, t, note)
       settle(s)
       const lr = Math.log(s.wealth / state.wealth)
       s.sq += lr * lr
@@ -344,7 +370,7 @@ export function grow(vars, seed, forks = {}, horizon = HORIZON.def, words = {}) 
 
   const v0 = normalise(vars)
   visit(rootId, null, 0, initialState(v0), vars, BRANCH, 1, 1, null, [], 1, 1)
-  return { rootId, nodes, steps: STEPS, labels, horizon }
+  return { rootId, nodes, steps: STEPS, labels, horizon, milestones }
 }
 
 // ---------- helpers for the views ----------
@@ -402,6 +428,7 @@ export function simulate(tree, nodeId, seed, runs = 2000) {
         drift(s, v, t - steps[d - 1], t)
         pool[i].e.apply(s, v, r, noop)
         rules(s, v, t, r, noop)
+        for (const m of due(tree.milestones ?? [], steps[d - 1], t)) applyMilestone(s, m, t, noop)
         settle(s)
       }
       counts[archetypeOf(s, steps[last])] += 1
@@ -514,4 +541,91 @@ export function causalWeb(values, horizon, varDefs, words = {}, toLevers = (x) =
   // Drop events nothing points to in this scenario, to keep the web readable.
   const used = new Set(links.map((l) => l.target).concat(links.map((l) => l.source)))
   return { nodes: nodes.filter((n) => used.has(n.id)), links }
+}
+
+
+// ---------- fine-grained runs ----------
+// For the terrain, braid and hourglass: many full timelines on a fine time
+// grid. Each small step drifts the state, adds a small random nudge (the
+// everyday choices), and sometimes brings one of the big events. On average
+// a run meets about as many big events as a path through the tree.
+
+function gauss(r) {
+  const u = Math.max(1e-9, r())
+  return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * r())
+}
+
+// Times on the same log spread as the map's time axis.
+export function fineTimes(t0, horizon, n) {
+  const u0 = Math.log2(1 + (t0 * 10) / horizon) / Math.log2(11)
+  const out = []
+  for (let i = 0; i <= n; i++) {
+    const u = u0 + ((1 - u0) * i) / n
+    out.push(((Math.pow(11, u) - 1) / 10) * horizon)
+  }
+  return out
+}
+
+export function trajectories({ levers, state, t0 = 0, horizon, seed, runs = 1000, n = 36, milestones = [] }) {
+  const v = normalise(levers)
+  const times = fineTimes(t0, horizon, n)
+  const r = rngFor(seed, `traj:${t0}:${runs}:${n}`)
+  const noop = () => {}
+  const eventChance = Math.min(0.9, 5 / n)
+  const out = []
+  for (let k = 0; k < runs; k++) {
+    const st = { ...(state ?? initialState(v)) }
+    const w = new Float32Array(n + 1)
+    const f = new Float32Array(n + 1)
+    const sx = new Float32Array(n + 1)
+    const arch = []
+    w[0] = st.wealth; f[0] = st.fulfil; sx[0] = st.stress; arch.push(archetypeOf(st, times[0]))
+    for (let i = 1; i <= n; i++) {
+      const t = times[i]
+      const dt = t - times[i - 1]
+      drift(st, v, dt, t)
+      st.wealth *= Math.exp(0.05 * gauss(r) * Math.sqrt(dt))
+      st.fulfil += 2.2 * gauss(r) * Math.sqrt(dt)
+      st.stress += 2.2 * gauss(r) * Math.sqrt(dt)
+      if (r() < eventChance) {
+        const pool = eventWeights(v, st, t)
+        let roll = r() * pool.reduce((a, x) => a + x.w, 0)
+        let j = 0
+        while (j < pool.length - 1 && roll > pool[j].w) roll -= pool[j++].w
+        pool[j].e.apply(st, v, r, noop)
+      }
+      rules(st, v, t, r, noop)
+      for (const m of due(milestones, times[i - 1], t)) applyMilestone(st, m, t, noop)
+      settle(st)
+      w[i] = st.wealth; f[i] = st.fulfil; sx[i] = st.stress; arch.push(archetypeOf(st, t))
+    }
+    out.push({ w, f, s: sx, arch, end: arch[n] })
+  }
+  return { times, runs: out }
+}
+
+// Which variables matter before a bottleneck, and which still matter after it.
+// Each variable is nudged up and down with the same random draws (so only
+// the variable differs), and the change in typical outcome is measured just
+// before the milestone and at the horizon.
+export function bottleneckEffects({ values, varDefs, toLevers, state, t0 = 0, horizon, seed, milestone, milestones }) {
+  const n = 24
+  const runs = 160
+  const times = fineTimes(t0, horizon, n)
+  const before = Math.max(1, times.findIndex((t) => t >= milestone.at) - 1)
+  const median = (tr, i) => {
+    const xs = tr.runs.map((x) => Math.log(x.w[i])).sort((a, b) => a - b)
+    return xs[Math.floor(xs.length / 2)]
+  }
+  const out = []
+  for (const d of varDefs) {
+    if (!d.on || d.kind === 'choice') continue
+    const x = values[d.key] ?? d.def
+    const at = (val) => trajectories({ levers: toLevers({ ...values, [d.key]: val }), state, t0, horizon, seed, runs, n, milestones })
+    const up = at(Math.min(100, x + 20))
+    const dn = at(Math.max(0, x - 20))
+    out.push({ key: d.key, label: d.label, before: Math.abs(median(up, before) - median(dn, before)), after: Math.abs(median(up, n) - median(dn, n)) })
+  }
+  const max = Math.max(1e-6, ...out.flatMap((o) => [o.before, o.after]))
+  return out.map((o) => ({ ...o, before: o.before / max, after: o.after / max })).sort((a, b) => b.before + b.after - (a.before + a.after))
 }
