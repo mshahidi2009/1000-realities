@@ -14,13 +14,28 @@ import {
   horizonLabel,
   timeLabel,
   causalWeb,
+  REALITY_COUNTS,
   grow,
   outcomes,
   pathTo,
   simulate,
   subtreeIds,
 } from './engine.js'
-import { EFFECTS, SCENARIO_TYPES, defaultScenario, defaultVars, resolveWords, toLevers, valuesFor } from './variables.js'
+import {
+  DIRECTION_TRAITS,
+  DIR_COLORS,
+  EFFECTS,
+  MAX_DIRECTIONS,
+  SCENARIO_TYPES,
+  defaultScenario,
+  defaultVars,
+  directionLevers,
+  newDirection,
+  resolveWords,
+  suggestDirections,
+  toLevers,
+  valuesFor,
+} from './variables.js'
 import {
   BG,
   WEB_COLORS,
@@ -29,6 +44,7 @@ import {
   Z_MODES,
   buildTreeView,
   coneObject,
+  directionLanes,
   coneStats,
   dim,
   webNeighbourhood,
@@ -182,8 +198,13 @@ export default function App() {
   const tree = useMemo(() => {
     const lev = (vals) => toLevers(words, valuesFor(words, vals))
     const forkLevers = Object.fromEntries(Object.entries(committed.forks).map(([id, f]) => [id, lev(f)]))
-    return grow(lev(committed.vars), seed, forkLevers, committed.horizon, words, milestones)
-  }, [committed, seed, words, milestones])
+    const base = lev(committed.vars)
+    // The directions the user is weighing: each is a first branch with its own levers.
+    const directions = (scenario.directions ?? [])
+      .filter((d) => d.label.trim())
+      .map((d) => ({ label: d.label.trim(), weight: d.lean ?? 50, levers: directionLevers(base, d.traits) }))
+    return grow(base, seed, forkLevers, committed.horizon, words, milestones, { count: scenario.count ?? 1000, directions })
+  }, [committed, seed, words, milestones, scenario.directions, scenario.count])
 
   // The variables as root drivers for the hourglass, in their section colours.
   const drivers = useMemo(() => {
@@ -221,7 +242,11 @@ export default function App() {
   const traj = useMemo(() => {
     if (!RUN_VIEWS[view]) return null
     const f = tree.nodes[focus]
-    return trajectories({ levers: f.vars, state: f.state, t0: f.t, horizon: tree.horizon, seed, runs: RUN_VIEWS[view], n: 36, milestones })
+    const mix =
+      f.depth === 0 && tree.directions.length
+        ? f.children.map((c) => tree.nodes[c]).filter((c) => c.direction != null).map((c) => ({ levers: c.vars, w: c.p }))
+        : null
+    return trajectories({ levers: f.vars, mix, state: f.state, t0: f.t, horizon: tree.horizon, seed, runs: RUN_VIEWS[view], n: 36, milestones })
   }, [view, tree, focus, seed, milestones])
 
   // Which variables matter before the first milestone, and which still matter after it.
@@ -405,7 +430,9 @@ export default function App() {
       s.position.copy(pos)
       group.add(s)
     }
-    const y0 = Y(0.025) - 8
+    const lanes = view === 'cone' ? null : directionLanes(tree)
+    const yOf = (w, i) => (lanes ? lanes.mid(i) + Y(w) * 0.38 : Y(w))
+    const y0 = lanes ? lanes.mid(lanes.k - 1) + Y(0.025) * 0.38 - 8 : Y(0.025) - 8
     const z0 = -120
     const x0 = X(0, 1) - 14
     const V = (x, y, z) => new THREE.Vector3(x, y, z)
@@ -416,18 +443,29 @@ export default function App() {
       label(tree.labels[i], V(X(t, h), y0 - 7, z0), 4.5)
     })
     label('Time →', V(X(h, h) + 34, y0, z0), 5, '#aab3c5')
-    line(V(x0, y0, z0), V(x0, Y(150), z0))
-    ;[[0.1, '×0.1'], [1, '×1'], [10, '×10'], [100, '×100']].forEach(([w, txt]) => {
-      line(V(x0, Y(w), z0), V(x0 + 4, Y(w), z0))
-      label(txt, V(x0 - 10, Y(w), z0), 4)
-    })
-    label(`${metric} ↑`, V(x0, Y(150) + 10, z0), 5, '#aab3c5')
+    line(V(x0, y0, z0), V(x0, yOf(150, 0), z0))
+    for (let i = 0; i < (lanes ? lanes.k : 1); i++) {
+      ;[[0.1, '×0.1'], [1, '×1'], [10, '×10'], [100, '×100']].forEach(([w, txt]) => {
+        if (lanes && (w === 0.1 || w === 100)) return
+        line(V(x0, yOf(w, i), z0), V(x0 + 4, yOf(w, i), z0))
+        label(txt, V(x0 - 10, yOf(w, i), z0), 4)
+      })
+      if (lanes) {
+        const top = lanes.mid(i) + Y(150) * 0.38 + 6
+        const ln = new THREE.Line(
+          new THREE.BufferGeometry().setFromPoints([V(x0, top, z0), V(X(h, h) + 20, top, z0)]),
+          new THREE.LineBasicMaterial({ color: 0x262e44, transparent: true, opacity: 0.6 })
+        )
+        if (i > 0) group.add(ln)
+      }
+    }
+    label(`${metric} ↑`, V(x0, yOf(150, 0) + 10, z0), 5, '#aab3c5')
     line(V(x0, y0, z0), V(x0, y0, 120))
     label(Z_MODES[zMode].axis, V(x0, y0 - 7, 132), 5, '#aab3c5')
     const scene = fg.scene()
     scene.add(group)
     return () => scene.remove(group)
-  }, [zMode, view, tree.horizon, tree.steps, tree.labels, metric])
+  }, [zMode, view, tree, metric])
 
   // ---------- actions ----------
 
@@ -552,6 +590,18 @@ export default function App() {
         }
         return grp
       }
+      if (g.kind === 'dirLane') {
+        const c = DIR_COLORS[g.direction % DIR_COLORS.length]
+        const sp = sprite(`▸ ${g.label}`, 6, underGlow(c), 'rgba(6,9,18,0.85)')
+        sp.fontWeight = '600'
+        sp.padding = 3
+        sp.borderWidth = 0.5
+        sp.borderRadius = 4
+        sp.borderColor = underGlow(c, 0.22)
+        sp.material.depthTest = false
+        sp.renderOrder = 10
+        return sp
+      }
       if (g.kind === 'cluster') {
         // A dark pill behind the name keeps it readable under the bloom; the text sits
         // just under the glow threshold so it reads as a soft halo, not a smear.
@@ -601,6 +651,19 @@ export default function App() {
       const n = g.n
       const isSel = n.id === selected
       const isFocus = n.id === focus
+      if (n.depth === 1 && n.direction != null && !isSel && !isFocus && view !== 'strands' && view !== 'all') {
+        const c = DIR_COLORS[n.direction % DIR_COLORS.length]
+        const sp = sprite(`▸ ${tree.directions[n.direction]}`, 4.6, underGlow(c), 'rgba(6,9,18,0.82)')
+        sp.padding = 2
+        sp.borderRadius = 3
+        sp.material.depthTest = false
+        sp.renderOrder = 9
+        // In the radial map, push the name outward along its wedge so neighbours don't collide.
+        const len = Math.hypot(g.x, g.y)
+        if (view === 'radial' && len > 0) sp.position.set((g.x / len) * 16, (g.y / len) * 16, 0)
+        else sp.position.y = 9
+        return sp
+      }
       if (g.hinge && !isSel) {
         const sp = sprite(`⚡ Hinge · ${g.hinge.label}`, 4.2, '#ffe2a0', 'rgba(20,24,38,0.75)')
         sp.position.y = 9
@@ -646,6 +709,9 @@ export default function App() {
           <span style="color:#7f8aa3">Click to see the most likely reality with it</span></div>`
       }
       if (g.kind === 'bar' && g.b.archetype === 'origin') return '<b>Where every reality begins</b>'
+      if (g.kind === 'dirLane') {
+        return `<div class="tip"><b style="color:${DIR_COLORS[g.direction % DIR_COLORS.length]}">${esc(g.label)}</b><br>Every reality in this band follows this direction<br><span style="color:#7f8aa3">Click to see it on the right</span></div>`
+      }
       if (g.kind === 'driver') {
         return `<div class="tip"><b style="color:${g.color}">${esc(g.label)}</b> · ${esc(g.group)}<br>
           ${g.choice ? `Set to ${esc(g.choice)}` : `Set to ${g.value} of 100`}<br><span style="color:#7f8aa3">A root driver: it shapes which events happen below the waist</span></div>`
@@ -717,6 +783,7 @@ export default function App() {
           words={words}
           scenario={scenario}
           onScenario={setScenario}
+          realities={tree.leaves}
           editingFork={
             editingFork && forks[editingFork] && tree.nodes[editingFork]
               ? { ...tree.nodes[editingFork], label: tree.labels[tree.nodes[editingFork].depth] }
@@ -814,6 +881,29 @@ export default function App() {
               </span>
             ))}
           </nav>
+          {tree.directions.length > 0 && (
+            <nav className="dir-chips" aria-label="Directions you are weighing">
+              <button className={focus === tree.rootId ? 'on' : ''} onClick={() => drillTo(tree.rootId)} title="Every direction together">
+                All
+              </button>
+              {tree.directions.map((d, i) => {
+                const id = `${tree.rootId}.${i}`
+                const on = pathTo(tree, focus).includes(id)
+                return (
+                  <button
+                    key={id}
+                    className={on ? 'on' : ''}
+                    style={{ '--d': DIR_COLORS[i % DIR_COLORS.length] }}
+                    onClick={() => drillTo(id)}
+                    title={`Show only the realities that follow ${d}`}
+                  >
+                    <i />
+                    <span>{d}</span>
+                  </button>
+                )
+              })}
+            </nav>
+          )}
           <div className="toggles">
             <label className="chip select layout" title={VIEWS.find(([k]) => k === view)?.[2]}>
               Layout:
@@ -979,6 +1069,7 @@ export default function App() {
         <FactorPanel web={web} id={webFocus} onSelect={setWebFocus} onHide={() => setShowDetails(false)} />
       ) : showDetails ? (
       <RealityPanel
+        sameTraits={(scenario.directions ?? []).every((d) => !Object.values(d.traits ?? {}).some((x) => x !== 50))}
         metric={words.metric}
         onHide={() => setShowDetails(false)}
         seed={seed}
@@ -1024,7 +1115,137 @@ export default function App() {
 
 // ---------- left: the variables ----------
 
-function VariablesPanel({ values, onChange, groups, words, scenario, onScenario, editingFork, onStopEditing, onHide, onReset, horizon, onHorizon, milestones, onMilestones }) {
+// The directions the user is weighing. Each one becomes a first branch of the tree.
+function Directions({ scenario, onScenario }) {
+  const list = scenario.directions ?? []
+  const [open, setOpen] = useState(null)
+  const set = (id, patch) => onScenario((sc) => ({ ...sc, directions: (sc.directions ?? []).map((d) => (d.id === id ? { ...d, ...patch } : d)) }))
+  const remove = (id) => onScenario((sc) => ({ ...sc, directions: (sc.directions ?? []).filter((d) => d.id !== id) }))
+  const add = (labels) =>
+    onScenario((sc) => ({ ...sc, directions: [...(sc.directions ?? []), ...labels.map((l) => newDirection(l))].slice(0, MAX_DIRECTIONS) }))
+  const have = new Set(list.map((d) => d.label.trim().toLowerCase()))
+  const found = suggestDirections(scenario.name).filter((l) => !have.has(l.toLowerCase()))
+  const total = list.reduce((a, d) => a + Math.max(1, d.lean ?? 50), 0)
+  return (
+    <div className="directions">
+      <small className="sc-sub">Directions you're weighing</small>
+      {found.length > 0 && list.length < MAX_DIRECTIONS && (
+        <div className="dir-found">
+          <span>From your description:</span>
+          {found.map((l) => (
+            <button key={l} className="chip" onClick={() => add([l])}>
+              + {l}
+            </button>
+          ))}
+          {found.length > 1 && (
+            <button className="link" onClick={() => add(found)}>
+              Add all
+            </button>
+          )}
+        </div>
+      )}
+      {list.map((d, i) => {
+        const c = DIR_COLORS[i % DIR_COLORS.length]
+        return (
+          <div className="dir-row var-group" key={d.id} style={{ '--g': c }}>
+            <div className="dir-top">
+              <i style={{ background: c }} />
+              <input
+                className="text"
+                type="text"
+                value={d.label}
+                placeholder="Name this direction"
+                aria-label={`Direction ${i + 1}`}
+                onChange={(e) => set(d.id, { label: e.target.value })}
+              />
+              <button className="icon" title="Remove this direction" onClick={() => remove(d.id)}>
+                ×
+              </button>
+            </div>
+            <div className="var-head">
+              <label>How much you lean toward it</label>
+              <output>{Math.round((Math.max(1, d.lean ?? 50) / total) * 100)}%</output>
+            </div>
+            <input type="range" min={0} max={100} step={1} value={d.lean ?? 50} onChange={(e) => set(d.id, { lean: Number(e.target.value) })} aria-label={`Lean toward ${d.label}`} />
+            <button className="link" onClick={() => setOpen(open === d.id ? null : d.id)}>
+              {open === d.id ? 'Hide what it is like' : 'What is it like?'}
+            </button>
+            {open === d.id &&
+              DIRECTION_TRAITS.map(([key, name, lo, hi]) => (
+                <div className="dir-trait" key={key}>
+                  <div className="var-head">
+                    <label>{name}</label>
+                    <output>{d.traits?.[key] ?? 50}</output>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    step={1}
+                    value={d.traits?.[key] ?? 50}
+                    onChange={(e) => set(d.id, { traits: { ...d.traits, [key]: Number(e.target.value) } })}
+                    aria-label={`${name} for ${d.label}`}
+                  />
+                  <div className="ends">
+                    <span>{lo}</span>
+                    <span>{hi}</span>
+                  </div>
+                </div>
+              ))}
+          </div>
+        )
+      })}
+      {list.length < MAX_DIRECTIONS ? (
+        <button className="chip add-dir" onClick={() => add([''])}>
+          + Add a direction
+        </button>
+      ) : (
+        <small className="note">Up to {MAX_DIRECTIONS} directions.</small>
+      )}
+      {list.length > 0 && <small className="note">Each direction is a first branch: every reality follows one of them.</small>}
+    </div>
+  )
+}
+
+// How each direction tends to end, side by side.
+function DirectionCompare({ tree, onSelect, sameTraits }) {
+  const rows = tree.nodes[tree.rootId].children
+    .map((id) => tree.nodes[id])
+    .filter((n) => n.direction != null)
+    .map((n) => ({ n, o: outcomes(tree, n.id) }))
+  return (
+    <section className="dir-compare">
+      <h3>Your directions</h3>
+      {rows.map(({ n, o }) => {
+        const top = ARCHETYPE_ORDER.reduce((a, b) => (o.share[b] > o.share[a] ? b : a))
+        return (
+          <button key={n.id} className="dir-cmp" onClick={() => onSelect(n.id)} style={{ '--d': DIR_COLORS[n.direction % DIR_COLORS.length] }}>
+            <span className="dir-name">
+              <i /> {tree.directions[n.direction]}
+              <small>{pct(n.p)} lean · {o.count.toLocaleString()} realities</small>
+            </span>
+            <span className="dir-bar">
+              {ARCHETYPE_ORDER.filter((a) => o.share[a] > 0).map((a) => (
+                <span key={a} style={{ width: `${o.share[a] * 100}%`, background: ARCHETYPES[a].color }} title={`${ARCHETYPES[a].name}: ${pct(o.share[a])}`} />
+              ))}
+            </span>
+            <small className="dir-top-arch">
+              Most often <b style={{ color: ARCHETYPES[top].color }}>{ARCHETYPES[top].name}</b> ({pct(o.share[top])})
+            </small>
+          </button>
+        )
+      })}
+      {sameTraits && (
+        <small className="note warn">
+          These directions only differ by luck so far. Open “What is it like?” under each one in the Variables panel to say how they differ.
+        </small>
+      )}
+      <small className="muted">Shares of the realities on the map under each direction. Click one to look inside it.</small>
+    </section>
+  )
+}
+
+function VariablesPanel({ values, onChange, groups, words, scenario, onScenario, realities, editingFork, onStopEditing, onHide, onReset, horizon, onHorizon, milestones, onMilestones }) {
   const [editWords, setEditWords] = useState(false)
   const setCustom = (kind, key, patch) =>
     onScenario((sc) => {
@@ -1073,6 +1294,7 @@ function VariablesPanel({ values, onChange, groups, words, scenario, onScenario,
             value={scenario.name}
             onChange={(e) => onScenario((sc) => ({ ...sc, name: e.target.value }))}
           />
+          <Directions scenario={scenario} onScenario={onScenario} />
           <small className="sc-sub">What kind of decision is it?</small>
           <div className="pills sc-types" role="group" aria-label="Scenario type">
             {SCENARIO_TYPES.map((t) => (
@@ -1095,6 +1317,22 @@ function VariablesPanel({ values, onChange, groups, words, scenario, onScenario,
           {editWords && <small className="note">Rename any variable, its slider ends, or any event so they describe your situation.</small>}
         </section>
       )}
+      <section className="count" title="How many realities to grow and draw. Fewer is easier to read; 1,000 shows the full spread.">
+        <div className="var-head">
+          <label>Realities on the map</label>
+          <output>{realities.toLocaleString()}</output>
+        </div>
+        <div className="presets" role="group" aria-label="How many realities">
+          {REALITY_COUNTS.map((c) => (
+            <button key={c} className={(scenario.count ?? 1000) === c ? 'on' : ''} disabled={Boolean(editingFork)} onClick={() => onScenario((sc) => ({ ...sc, count: c }))}>
+              {c.toLocaleString()}
+            </button>
+          ))}
+        </div>
+        {realities !== (scenario.count ?? 1000) && (
+          <small className="note">The tree branches a whole number of ways at each step, so it lands as close as it can.</small>
+        )}
+      </section>
       <section className="horizon" title="How far ahead to look. The tree always has five steps after Now; a longer horizon spaces them further apart.">
         <div className="var-head">
           <label htmlFor="v-horizon">Time Horizon</label>
@@ -1347,7 +1585,7 @@ function Splitter({ side, at, width, limits, onResize, onReset }) {
   )
 }
 
-function RealityPanel({ metric, tree, seed, nodeId, focusId, onSelect, onDrill, onUp, onFork, onEditFork, onRemoveFork, onHide }) {
+function RealityPanel({ sameTraits, metric, tree, seed, nodeId, focusId, onSelect, onDrill, onUp, onFork, onEditFork, onRemoveFork, onHide }) {
   const n = tree.nodes[nodeId]
   const a = ARCHETYPES[n.archetype]
   const story = pathTo(tree, nodeId).slice(1).map((id) => tree.nodes[id])
@@ -1376,6 +1614,13 @@ function RealityPanel({ metric, tree, seed, nodeId, focusId, onSelect, onDrill, 
           This exact path: {oneIn(n.pathP)} · this step: {pct(n.stepP)} likely
         </p>
       )}
+
+      {n.direction != null && tree.directions.length > 0 && (
+        <p className="dir-tag" style={{ '--d': DIR_COLORS[n.direction % DIR_COLORS.length] }}>
+          <i /> {tree.directions[n.direction]}
+        </p>
+      )}
+      {n.depth === 0 && tree.directions.length > 0 && <DirectionCompare tree={tree} onSelect={onDrill} sameTraits={sameTraits} />}
 
       <div className="stats">
         <Stat label={metric} value={`×${n.state.wealth.toFixed(1)}`} />

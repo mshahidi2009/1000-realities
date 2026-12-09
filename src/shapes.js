@@ -455,6 +455,13 @@ export function buildHourglass({ tree, ids, focus, selected, milestones, drivers
     const n = tree.nodes[id]
     const pv = vec.get(n.parent) ?? { x: 0, y: 0 }
     const pn = tree.nodes[n.parent]
+    // Directions the user named: spread evenly round the waist, and their futures start out leaning that way.
+    if (n.depth === 1 && n.direction != null && tree.directions?.length) {
+      const a = (n.direction / tree.directions.length) * Math.PI * 2 + Math.PI / 4
+      vec.set(id, { x: Math.cos(a) * 2.5, y: Math.sin(a) * 2.5 })
+      angleOf.set(id, a)
+      continue
+    }
     let lens = EVENT_LENS[n.event?.id]
     if (n.notes.length) lens = 'strain'
     const impact = lens

@@ -426,7 +426,49 @@ export const EFFECTS = [
 ]
 const EFFECT_DRIVES = Object.fromEntries(EFFECTS.map(([id, , d]) => [id, d]))
 
-export const defaultScenario = () => ({ type: 'business', name: '', custom: { vars: {}, events: {} }, off: {}, extra: [] })
+export const defaultScenario = () => ({ type: 'business', name: '', custom: { vars: {}, events: {} }, off: {}, extra: [], directions: [], count: 1000 })
+
+// ---------- directions the user is weighing ----------
+// Each direction is a first branch of the tree. Its traits shift the levers
+// for everything that grows under it; its lean sets how thick that branch is.
+export const DIRECTION_TRAITS = [
+  ['fit', 'Fit with you', 'Draining', 'Energising', [['energy', 0.8], ['social', 0.2]]],
+  ['headstart', 'Head start from your experience', 'Starting fresh', 'Big head start', [['specialism', 0.7], ['social', 0.5], ['edge', 0.3], ['runway', 0.3]]],
+  ['upside', 'Upside vs safety', 'Safe and steady', 'Big swings', [['risk', 0.9], ['leverage', 0.5], ['serendipity', 0.3], ['runway', -0.3]]],
+]
+export const DIR_COLORS = ['#ff8fc8', '#a3e635', '#ffa45c', '#7dd3fc', '#c4b5fd']
+export const MAX_DIRECTIONS = 5
+export const newDirection = (label = '') => ({ id: `d${Date.now().toString(36)}${Math.floor(Math.random() * 1e4)}`, label, lean: 50, traits: {} })
+
+export function directionLevers(base, traits = {}) {
+  const off = new Set(base.__off ?? [])
+  const out = { ...base }
+  for (const [key, , , , drives] of DIRECTION_TRAITS) {
+    const x = traits[key] ?? 50
+    for (const [lever, w] of drives) {
+      if (off.has(lever) || typeof out[lever] !== 'number') continue
+      out[lever] = Math.max(0, Math.min(100, out[lever] + w * (x - 50)))
+    }
+  }
+  return out
+}
+
+// Pull the options out of a description like "My direction is A, B or C".
+export function suggestDirections(text) {
+  if (!text) return []
+  let t = text
+  const m = t.match(/(?:directions?|options?|paths?|choices?)\s+(?:is|are|would be)\s*:?\s*(.+)/i) ?? t.match(/(?:considering|deciding between|choosing between|torn between|between|either)\s*:?\s*(.+)/i)
+  if (m) t = m[1]
+  else if (t.includes(':')) t = t.slice(t.lastIndexOf(':') + 1)
+  else return []
+  t = t.split(/[.?!](?:\s|$)/)[0]
+  return t
+    .split(/,|;|\/|\s+or\s+/i)
+    .map((x) => x.trim().replace(/^(?:and|either|maybe|perhaps)\s+/i, '').replace(/\s+(?:full[- ]?time|part[- ]?time)$/i, '').trim())
+    .filter((x) => x.length > 2 && x.split(/\s+/).length <= 7)
+    .map((x) => x[0].toUpperCase() + x.slice(1))
+    .slice(0, MAX_DIRECTIONS)
+}
 
 // Business-style variables drive the lever with their own name.
 const withDrives = (v) =>

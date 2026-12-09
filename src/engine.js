@@ -1,9 +1,12 @@
 // The reality engine. From a set of variables and a seed it grows a tree of
 // futures over a chosen time horizon (1–30 years). There are always five
 // steps after Now, spaced like 6 months → 1 → 2 → 5 → 10 years on a 10-year
-// horizon, with four branches per step (4^5 = 1,024 realities at the horizon,
-// however long it is). A what-if fork re-grows
-// one node's branch with its own variables and six branches per step.
+// horizon. How many branches each step gets comes from a plan sized to the
+// number of realities asked for (10, 100 or 1,000 at the horizon). When the
+// user names the directions they are weighing, the first step is that choice:
+// one branch per direction, as thick as how much they lean toward it, and
+// everything after grows under that direction's own levers. A what-if fork
+// re-grows one node's branch with its own variables and extra branches.
 //
 // Everything is deterministic: the same variables, seed and forks always
 // grow the same tree.
@@ -27,8 +30,30 @@ export function timeLabel(t) {
   return `${y} year${y === 1 ? '' : 's'}`
 }
 export const horizonLabel = (h) => `${h} year${h === 1 ? '' : 's'}`
-const BRANCH = 4
-const FORK_BRANCH = 6
+const MAX_BRANCH = 8
+const FORK_EXTRA = 2
+const FORK_MAX = 6
+
+// Branches per step so the realities at the horizon come as close as possible
+// to the target. Later steps branch at least as much as earlier ones (the
+// future gets less certain), and with directions the first step is fixed to them.
+export function branchPlan(target, steps = STEP_FRACTIONS.length - 1, first = 0) {
+  const free = first ? steps - 1 : steps
+  const goal = first ? target / first : target
+  let best = null
+  const walk = (prefix, min) => {
+    if (prefix.length === free) {
+      const prod = prefix.reduce((a, b) => a * b, 1)
+      const score = Math.abs(Math.log(prod / goal)) + 0.03 * (Math.max(...prefix, 1) - Math.min(...prefix, 1))
+      if (!best || score < best.score) best = { score, plan: prefix }
+      return
+    }
+    for (let b = min; b <= MAX_BRANCH; b++) walk([...prefix, b], b)
+  }
+  walk([], 1)
+  return first ? [first, ...best.plan] : best.plan
+}
+export const REALITY_COUNTS = [10, 100, 1000]
 
 export const ARCHETYPES = {
   origin: { name: 'Now', color: '#e8ecf5', reflection: 'Every branch starts from the same point. Only the choices differ.' },
@@ -319,7 +344,10 @@ const due = (milestones, t0, t1) => milestones.filter((m) => m.at > t0 && m.at <
 // ---------- growing the tree ----------
 
 // words: the scenario's own names for events and traps (see variables.js).
-export function grow(vars, seed, forks = {}, horizon = HORIZON.def, words = {}, milestones = []) {
+// opts.count: realities wanted at the horizon. opts.directions: [{ label, weight, levers }].
+export function grow(vars, seed, forks = {}, horizon = HORIZON.def, words = {}, milestones = [], opts = {}) {
+  const directions = (opts.directions ?? []).filter((d) => d.label)
+  const plan = branchPlan(opts.count ?? 1000, STEP_FRACTIONS.length - 1, directions.length)
   const STEPS = stepsFor(horizon)
   const labels = STEPS.map(timeLabel)
   const nodes = {}
@@ -328,24 +356,50 @@ export function grow(vars, seed, forks = {}, horizon = HORIZON.def, words = {}, 
   // p      = share of this map (siblings share their parent's p; sums to 1 across a step)
   // stepP  = true chance of this branch's event at its step, among every possible event
   // pathP  = true chance of this exact sequence of events
-  const visit = (id, parent, depth, state, effVars, branching, p, localP, event, notes, stepP, pathP) => {
+  const visit = (id, parent, depth, state, effVars, inFork, p, localP, event, notes, stepP, pathP, direction) => {
     const forked = Boolean(forks[id])
     if (forked) {
       effVars = forks[id]
-      branching = FORK_BRANCH
+      inFork = true
     }
     const node = {
-      id, parent, depth, t: STEPS[depth], state, event, notes, p, localP, forked, stepP, pathP,
+      id, parent, depth, t: STEPS[depth], state, event, notes, p, localP, forked, stepP, pathP, direction,
       vol: state.n ? Math.sqrt(state.sq / state.n) : 0,
       vars: effVars, children: [],
       archetype: depth === 0 ? 'origin' : archetypeOf(state, STEPS[depth]),
     }
     nodes[id] = node
     if (depth === STEPS.length - 1) return
-    const v = normalise(effVars)
-    const r = rngFor(seed, id)
     const t = STEPS[depth + 1]
     const dt = t - STEPS[depth]
+    // The first step is the choice between the directions the user named.
+    if (depth === 0 && directions.length && !forked) {
+      const tot = directions.reduce((a, d) => a + Math.max(1, d.weight), 0)
+      directions.forEach((d, i) => {
+        const childId = `${id}.${i}`
+        const cr = rngFor(seed, childId + ':step')
+        const dv = normalise(d.levers)
+        const s = { ...state }
+        const childNotes = []
+        const note = (label, text) => childNotes.push({ label: words.notes?.[label] ?? label, text })
+        drift(s, dv, dt, t)
+        rules(s, dv, t, cr, note)
+        for (const m of due(milestones, STEPS[depth], t)) applyMilestone(s, m, t, note)
+        settle(s)
+        const lr = Math.log(s.wealth / state.wealth)
+        s.sq += lr * lr
+        s.n += 1
+        node.children.push(childId)
+        const w = Math.max(1, d.weight) / tot
+        visit(childId, id, 1, s, d.levers, false, p * w, w,
+          { id: `dir-${i}`, label: `Go for ${d.label}`, text: `You commit to ${d.label}. Everything after this grows from that choice.` },
+          childNotes, w, pathP * w, i)
+      })
+      return
+    }
+    const v = normalise(effVars)
+    const r = rngFor(seed, id)
+    const branching = inFork ? Math.min(FORK_MAX, plan[depth] + FORK_EXTRA) : plan[depth]
     const { chosen: picks, all } = pickEvents(v, state, t, r, branching)
     const total = picks.reduce((a, x) => a + x.w, 0)
     picks.forEach(({ e, w }, i) => {
@@ -363,14 +417,15 @@ export function grow(vars, seed, forks = {}, horizon = HORIZON.def, words = {}, 
       s.sq += lr * lr
       s.n += 1
       node.children.push(childId)
-      visit(childId, id, depth + 1, s, effVars, branching, p * (w / total), w / total,
-        { id: e.id, label: words.events?.[e.id]?.label ?? e.label, text: words.events?.[e.id]?.text ?? e.text }, childNotes, w / all, pathP * (w / all))
+      visit(childId, id, depth + 1, s, effVars, inFork, p * (w / total), w / total,
+        { id: e.id, label: words.events?.[e.id]?.label ?? e.label, text: words.events?.[e.id]?.text ?? e.text }, childNotes, w / all, pathP * (w / all), direction)
     })
   }
 
   const v0 = normalise(vars)
-  visit(rootId, null, 0, initialState(v0), vars, BRANCH, 1, 1, null, [], 1, 1)
-  return { rootId, nodes, steps: STEPS, labels, horizon, milestones }
+  visit(rootId, null, 0, initialState(v0), vars, false, 1, 1, null, [], 1, 1, null)
+  const leaves = Object.values(nodes).filter((n) => n.children.length === 0).length
+  return { rootId, nodes, steps: STEPS, labels, horizon, milestones, plan, leaves, directions: directions.map((d) => d.label) }
 }
 
 // ---------- helpers for the views ----------
@@ -414,12 +469,23 @@ export function simulate(tree, nodeId, seed, runs = 2000) {
     counts[start.archetype] = runs
     for (let k = 0; k < runs; k++) ends.push(start.state.wealth)
   } else {
-    const v = normalise(start.vars)
     const r = rngFor(seed, `mc:${nodeId}:${runs}`)
     const noop = () => {}
+    // From Now with directions, each run first takes a direction, in proportion to the lean.
+    const kids = start.depth === 0 && tree.directions?.length ? start.children.map((c) => tree.nodes[c]).filter((c) => c.direction != null) : []
+    const starts = kids.length ? kids : [start]
+    const vs = starts.map((n) => normalise(n.vars))
+    const wsum = starts.reduce((a, n) => a + n.p, 0)
     for (let k = 0; k < runs; k++) {
-      const s = { ...start.state }
-      for (let d = start.depth + 1; d <= last; d++) {
+      let si = 0
+      if (starts.length > 1) {
+        let roll = r() * wsum
+        while (si < starts.length - 1 && roll > starts[si].p) roll -= starts[si++].p
+      }
+      const from = starts[si]
+      const v = vs[si]
+      const s = { ...from.state }
+      for (let d = from.depth + 1; d <= last; d++) {
         const t = steps[d]
         const pool = eventWeights(v, s, t)
         let roll = r() * pool.reduce((a, x) => a + x.w, 0)
@@ -566,14 +632,22 @@ export function fineTimes(t0, horizon, n) {
   return out
 }
 
-export function trajectories({ levers, state, t0 = 0, horizon, seed, runs = 1000, n = 36, milestones = [] }) {
-  const v = normalise(levers)
+export function trajectories({ levers, mix, state, t0 = 0, horizon, seed, runs = 1000, n = 36, milestones = [] }) {
+  // mix: [{ levers, w }], one per direction; each run follows one of them.
+  const options = mix?.length ? mix.map((m) => ({ v: normalise(m.levers), w: m.w })) : [{ v: normalise(levers), w: 1 }]
+  const wsum = options.reduce((a, o) => a + o.w, 0)
   const times = fineTimes(t0, horizon, n)
   const r = rngFor(seed, `traj:${t0}:${runs}:${n}`)
   const noop = () => {}
   const eventChance = Math.min(0.9, 5 / n)
   const out = []
   for (let k = 0; k < runs; k++) {
+    let oi = 0
+    if (options.length > 1) {
+      let roll = r() * wsum
+      while (oi < options.length - 1 && roll > options[oi].w) roll -= options[oi++].w
+    }
+    const v = options[oi].v
     const st = { ...(state ?? initialState(v)) }
     const w = new Float32Array(n + 1)
     const f = new Float32Array(n + 1)
@@ -599,7 +673,7 @@ export function trajectories({ levers, state, t0 = 0, horizon, seed, runs = 1000
       settle(st)
       w[i] = st.wealth; f[i] = st.fulfil; sx[i] = st.stress; arch.push(archetypeOf(st, t))
     }
-    out.push({ w, f, s: sx, arch, end: arch[n] })
+    out.push({ w, f, s: sx, arch, end: arch[n], dir: options.length > 1 ? oi : null })
   }
   return { times, runs: out }
 }

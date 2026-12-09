@@ -40,11 +40,26 @@ function jitter(id, k) {
   return ((h % 1000) / 1000) * 6 - 3
 }
 
-function positionOf(tree, n, zf, withJitter = true) {
+function positionOf(tree, n, zf, withJitter = true, lanes = null) {
+  // With directions, each one gets its own horizontal band; upside is read within the band.
+  const y = lanes ? lanes.y(n) : Y(n.state.wealth)
   return {
     x: X(n.t, tree.horizon),
-    y: Y(n.state.wealth) + (withJitter ? jitter(n.id, 7) : 0),
+    y: y + (withJitter ? jitter(n.id, lanes ? 4 : 7) : 0),
     z: zf(n) + (withJitter ? jitter(n.id, 13) : 0),
+  }
+}
+
+// One band per direction, top to bottom in the order the user listed them.
+export const LANE_GAP = 150
+export function directionLanes(tree) {
+  const k = tree.directions?.length ?? 0
+  if (!k) return null
+  const mid = (i) => ((k - 1) / 2 - i) * LANE_GAP
+  return {
+    k,
+    mid,
+    y: (n) => (n.direction == null ? 0 : mid(n.direction) + Y(n.state.wealth) * 0.38),
   }
 }
 
@@ -70,6 +85,7 @@ const PATH = '#ffffff'
 
 export function buildTreeView({ tree, ids, focus, selected, zMode, mode }) {
   const zf = makeZ(tree, zMode)
+  const lanes = mode === 'cone' ? null : directionLanes(tree)
   const anc = pathTo(tree, focus)
   const ancSet = new Set(anc)
   const sel = pathTo(tree, selected).filter((id) => ids.includes(id))
@@ -80,7 +96,7 @@ export function buildTreeView({ tree, ids, focus, selected, zMode, mode }) {
   const addReality = (id, bright, val) => {
     if (nodes.has(id)) return
     const n = tree.nodes[id]
-    nodes.set(id, { id, kind: 'reality', n, ...positionOf(tree, n, zf), color: dim(colorOf(n), bright), val, bright })
+    nodes.set(id, { id, kind: 'reality', n, ...positionOf(tree, n, zf, true, lanes), color: dim(colorOf(n), bright), val, bright })
   }
   const chain = (list, color, width) => {
     for (let i = 1; i < list.length; i++) links.push({ source: list[i - 1], target: list[i], color, width, kind: 'path' })
@@ -109,6 +125,7 @@ export function buildTreeView({ tree, ids, focus, selected, zMode, mode }) {
         })
       }
     }
+    addLaneLabels(tree, nodes, lanes, ids)
     return { nodes: [...nodes.values()], links }
   }
 
@@ -121,17 +138,17 @@ export function buildTreeView({ tree, ids, focus, selected, zMode, mode }) {
     const cone = mode === 'cone'
     const base = tree.nodes[focus].p
     const bundles = new Map()
-    const keyOf = (id) => (ancSet.has(id) ? id : `b:${tree.nodes[id].depth}:${tree.nodes[id].archetype}`)
+    const keyOf = (id) => (ancSet.has(id) ? id : `b:${tree.nodes[id].depth}:${lanes ? tree.nodes[id].direction : ''}:${tree.nodes[id].archetype}`)
     for (const id of ids) {
       if (ancSet.has(id)) continue
       const n = tree.nodes[id]
       const key = keyOf(id)
       let b = bundles.get(key)
       if (!b) {
-        b = { id: key, depth: n.depth, archetype: n.archetype, p: 0, count: 0, sx: 0, sy: 0, sz: 0, top: n }
+        b = { id: key, depth: n.depth, archetype: n.archetype, direction: lanes ? n.direction : null, p: 0, count: 0, sx: 0, sy: 0, sz: 0, top: n }
         bundles.set(key, b)
       }
-      const pos = positionOf(tree, n, zf, false)
+      const pos = positionOf(tree, n, zf, false, lanes)
       b.p += n.p
       b.count += 1
       b.sx += pos.x * n.p
@@ -150,13 +167,16 @@ export function buildTreeView({ tree, ids, focus, selected, zMode, mode }) {
         color: dim(ARCHETYPES[b.archetype].color, bright), val: cone ? 0.8 + share * 12 : 1.5 + share * 70, bright,
       })
     }
-    // Labels for the strands at the horizon: nudge apart any that would overlap.
-    const ends = [...nodes.values()].filter((nd) => nd.kind === 'bundle' && nd.b.depth === tree.steps.length - 1).sort((p, q) => q.y - p.y)
-    let lastY = Infinity
-    for (const nd of ends) {
-      const want = Math.min(nd.y, lastY - 7)
-      nd.labelDy = want - nd.y
-      lastY = want
+    // Labels for the strands at the horizon: nudge apart any that would overlap (within each band).
+    const allEnds = [...nodes.values()].filter((nd) => nd.kind === 'bundle' && nd.b.depth === tree.steps.length - 1)
+    for (const lane of new Set(allEnds.map((nd) => nd.b.direction))) {
+      const ends = allEnds.filter((nd) => nd.b.direction === lane).sort((p, q) => q.y - p.y)
+      let lastY = Infinity
+      for (const nd of ends) {
+        const want = Math.min(nd.y, lastY - 7)
+        nd.labelDy = want - nd.y
+        lastY = want
+      }
     }
     // One link per (strand -> strand), as thick as the share of realities flowing along it.
     const flows = new Map()
@@ -184,7 +204,21 @@ export function buildTreeView({ tree, ids, focus, selected, zMode, mode }) {
   own.forEach((id) => addReality(id, 1, 2.5))
   if (own.length) chain([anc.at(-1), ...own], PATH, 1.6)
 
+  addLaneLabels(tree, nodes, lanes, ids)
   return { nodes: [...nodes.values()], links }
+}
+
+// A name tag at the start of each direction's band; clicking it selects that direction.
+function addLaneLabels(tree, nodes, lanes, ids) {
+  if (!lanes) return
+  const x = X(tree.steps[1], tree.horizon) - 6
+  tree.directions.forEach((label, i) => {
+    const dirId = `${tree.rootId}.${i}`
+    if (!ids.includes(dirId)) return
+    nodes.set(`lane:${i}`, {
+      id: `lane:${i}`, kind: 'dirLane', direction: i, label, x, y: lanes.mid(i) + 58, z: 0, val: 0.01, color: '#000000', pick: dirId,
+    })
+  })
 }
 
 // ---------- cone of plausibility ----------

@@ -263,3 +263,39 @@ input.text.inline { padding: 3px 6px; font-size: 12px; }
 .slice-card small { display: block; color: #7f8aa3; font-size: 10.5px; margin-top: 4px; }
 .radar { width: 100%; height: auto; margin-top: 6px; }
 .radar-label { fill: #8b94a8; font-size: 9px; }
+
+/* ---------- directions ---------- */
+.directions { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; }
+.dir-found { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; font-size: 11.5px; color: #8b94a8; }
+.dir-found .chip { font-size: 11.5px; padding: 3px 8px; }
+.dir-row { border: 1px solid #262e44; border-radius: 8px; padding: 8px 9px; background: rgba(255, 255, 255, 0.015); }
+.dir-top { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+.dir-top i { width: 9px; height: 9px; border-radius: 50%; flex: none; }
+.dir-top input.text { flex: 1; min-width: 0; margin: 0; }
+.dir-row .link { margin-top: 4px; font-size: 11.5px; }
+.dir-trait { margin-top: 6px; }
+.add-dir { align-self: flex-start; }
+.count .presets button { flex: 1; }
+.dir-chips { display: flex; gap: 4px; flex-wrap: wrap; margin-right: auto; margin-left: 8px; }
+.dir-chips button {
+  display: inline-flex; align-items: center; gap: 6px; background: rgba(10, 14, 26, 0.8); color: #aab3c5;
+  border: 1px solid #262e44; border-radius: 999px; padding: 4px 10px; font-size: 12px; cursor: pointer;
+}
+.dir-chips button i { width: 8px; height: 8px; border-radius: 50%; background: var(--d); }
+.dir-chips button.on { color: #e6e9f0; border-color: var(--d, #8b94a8); background: color-mix(in srgb, var(--d, #8b94a8) 14%, #0a0e1a); }
+.dir-tag { display: inline-flex; align-items: center; gap: 6px; color: var(--d); font-size: 12.5px; margin: 2px 0 8px; }
+.dir-tag i { width: 8px; height: 8px; border-radius: 50%; background: var(--d); }
+.dir-compare { margin: 6px 0 14px; display: flex; flex-direction: column; gap: 6px; }
+.dir-cmp { display: flex; flex-direction: column; gap: 5px; text-align: left; background: rgba(255, 255, 255, 0.02); border: 1px solid #262e44; border-left: 3px solid var(--d); border-radius: 0 8px 8px 0; padding: 8px 10px; color: #c9d0de; cursor: pointer; }
+.dir-cmp:hover { border-color: #39425c; border-left-color: var(--d); }
+.dir-name { display: flex; align-items: baseline; gap: 6px; font-weight: 600; }
+.dir-name i { width: 8px; height: 8px; border-radius: 50%; background: var(--d); align-self: center; }
+.dir-name small { margin-left: auto; font-weight: 400; color: #7f8aa3; font-size: 11px; }
+.dir-bar { display: flex; height: 7px; border-radius: 4px; overflow: hidden; background: #1a2033; }
+.dir-bar span { height: 100%; }
+.dir-top-arch { color: #8b94a8; font-size: 11.5px; }
+.dir-top-arch b { font-weight: 600; }
+.dir-chips { flex-wrap: nowrap; overflow-x: auto; min-width: 0; scrollbar-width: none; }
+.dir-chips button { white-space: nowrap; flex: none; }
+.dir-chips button span { max-width: 150px; overflow: hidden; text-overflow: ellipsis; }
+.note.warn { color: #ffcf7a; }
