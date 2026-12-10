@@ -653,6 +653,7 @@ export function trajectories({ levers, mix, state, t0 = 0, horizon, seed, runs =
     const f = new Float32Array(n + 1)
     const sx = new Float32Array(n + 1)
     const arch = []
+    const ev = [] // [event id, step] for every big event this run meets
     w[0] = st.wealth; f[0] = st.fulfil; sx[0] = st.stress; arch.push(archetypeOf(st, times[0]))
     for (let i = 1; i <= n; i++) {
       const t = times[i]
@@ -667,13 +668,14 @@ export function trajectories({ levers, mix, state, t0 = 0, horizon, seed, runs =
         let j = 0
         while (j < pool.length - 1 && roll > pool[j].w) roll -= pool[j++].w
         pool[j].e.apply(st, v, r, noop)
+        ev.push([pool[j].e.id, i])
       }
       rules(st, v, t, r, noop)
       for (const m of due(milestones, times[i - 1], t)) applyMilestone(st, m, t, noop)
       settle(st)
       w[i] = st.wealth; f[i] = st.fulfil; sx[i] = st.stress; arch.push(archetypeOf(st, t))
     }
-    out.push({ w, f, s: sx, arch, end: arch[n], dir: options.length > 1 ? oi : null })
+    out.push({ w, f, s: sx, arch, ev, end: arch[n], dir: options.length > 1 ? oi : null })
   }
   return { times, runs: out }
 }

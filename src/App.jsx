@@ -53,6 +53,7 @@ import {
 import { buildGalaxy, buildLanes, buildRadial, buildRiver } from './layouts.js'
 import { buildBraid, buildCoral, buildHourglass } from './shapes.js'
 import { buildFractal, buildHex, buildHoneycomb } from './patterns.js'
+import { buildMindMap } from './mindmap.js'
 
 const STORAGE_KEY = '1000-realities:v1'
 const LAYOUT_KEY = '1000-realities:layout:v1'
@@ -75,7 +76,8 @@ const VIEWS = [
   ['strands', 'Strands', 'Similar realities bundled into one strand per archetype per step', '3D maps'],
   ['all', 'Every reality', 'All realities, faded by how unlikely they are', '3D maps'],
   ['cone', 'Cone', 'Cone of plausibility: best, most likely and worst cases over time', '3D maps'],
-  ['radial', 'Radial mind map', 'Now at the centre, futures branching outward, rings for time', '3D maps'],
+  ['mindmap', 'Mind map', 'Every event joined by cause and effect: what makes what more or less likely', '3D maps'],
+  ['radial', 'Radial tree', 'Now at the centre, futures branching outward, rings for time', '3D maps'],
   ['galaxy', 'Galaxy of outcomes', 'Endings grouped into constellations by outcome', '3D maps'],
   ['hexagon', 'Hexagon eye', 'A compound eye: similar endings packed into hex facets, six directions pulling against each other', '3D maps'],
   ['fractal', 'Fractal', 'One branching rule repeated at every scale; tipping points marked where the odds split hardest', '3D maps'],
@@ -116,10 +118,10 @@ const AXES_VIEWS = ['strands', 'all', 'cone']
 const DEPTH_VIEWS = ['strands', 'all', 'cone', 'radial']
 const LAYOUTS = {
   radial: buildRadial, river: buildRiver, galaxy: buildGalaxy, lanes: buildLanes,
-  hexagon: buildHex, honeycomb: buildHoneycomb, fractal: buildFractal, coral: buildCoral, braid: buildBraid, hourglass: buildHourglass,
+  hexagon: buildHex, honeycomb: buildHoneycomb, mindmap: buildMindMap, fractal: buildFractal, coral: buildCoral, braid: buildBraid, hourglass: buildHourglass,
 }
 // Views drawn from fine-grained runs rather than the tree, and how many runs each uses.
-const RUN_VIEWS = { braid: 700 }
+const RUN_VIEWS = { braid: 700, mindmap: 2000 }
 const ANIM_MS = 450
 
 const pct = (p) => (p >= 0.1 ? `${(p * 100).toFixed(0)}%` : p >= 0.001 ? `${(p * 100).toFixed(1)}%` : `${(p * 100).toFixed(2)}%`)
@@ -264,11 +266,36 @@ export default function App() {
     }
   }, [view, milestones, words, committed, seed])
 
+  // Mind map: the event whose causes and consequences are lit (click again to clear).
+  const [mmFocus, setMmFocus] = useState(null)
+  useEffect(() => setMmFocus(null), [view, focus, tree])
   const treeData = useMemo(() => {
     if (view === 'web') return null
-    if (LAYOUTS[view]) return LAYOUTS[view]({ tree, ids: visibleIds, focus, selected, zMode, traj, metric, milestones, drivers })
+    if (LAYOUTS[view]) return LAYOUTS[view]({ tree, ids: visibleIds, focus, selected, zMode, traj, metric, milestones, drivers, mmFocus })
     return buildTreeView({ tree, ids: visibleIds, focus, selected, zMode, mode: view })
-  }, [tree, visibleIds, focus, selected, zMode, view, traj, metric, milestones, drivers])
+  }, [tree, visibleIds, focus, selected, zMode, view, traj, metric, milestones, drivers, mmFocus])
+
+  // Mind map links, read out in plain words.
+  const mmLinkLabel = useCallback(
+    (l) => {
+      const names = treeData?.names ?? {}
+      const ev = (id) => `<b>${esc(names[id] ?? id)}</b>`
+      const times = (lift) => (lift >= 1 ? `${lift.toFixed(1)}× more likely` : `${(1 / lift).toFixed(1)}× less likely`)
+      const col = l.sign > 0 ? '#5eead4' : '#fb7185'
+      if (l.why === 'cause') {
+        return `<div class="tip">Where ${ev(l.a)} happens, ${ev(l.b)} follows in ${pct(l.pA)} of realities,<br>vs ${pct(l.p0)} over the same stretch where it doesn't<br><span style="color:${col}">${times(l.lift)}</span></div>`
+      }
+      if (l.why === 'outcome') {
+        return `<div class="tip">Realities with ${ev(l.a)} end as <b style="color:${ARCHETYPES[l.b].color}">${esc(ARCHETYPES[l.b].name)}</b> ${pct(l.pA)} of the time,<br>vs ${pct(l.p0)} without it<br><span style="color:${col}">${times(l.lift)}</span></div>`
+      }
+      if (l.why === 'direction') {
+        return `<div class="tip">Going for <b>${esc(l.a)}</b>: ${ev(l.b)} happens in ${pct(l.pA)} of realities,<br>vs ${pct(l.p0)} for your other directions<br><span style="color:${col}">${times(l.lift)}</span></div>`
+      }
+      if (l.why === 'start') return `<div class="tip">${ev(l.b)} is one of the commonest early events (${pct(l.pA)} of realities)</div>`
+      return ''
+    },
+    [treeData]
+  )
 
   const web = useMemo(() => {
     const w = causalWeb(valuesFor(words, committed.vars), committed.horizon, words.vars.filter((v) => v.on), words, (x) => toLevers(words, x))
@@ -414,7 +441,7 @@ export default function App() {
   }, [])
   useEffect(() => {
     if (!bloom.current) return
-    const soft = view === 'web' || view === 'lanes' || view === 'hexagon' || view === 'honeycomb'
+    const soft = view === 'web' || view === 'lanes' || view === 'hexagon' || view === 'honeycomb' || view === 'mindmap'
     bloom.current.strength = soft ? 0.22 : view === 'river' ? 0.45 : 0.75
     bloom.current.threshold = soft ? 0.6 : 0.35
   }, [view])
@@ -490,6 +517,10 @@ export default function App() {
         return
       }
       if (g.kind === 'driver' || g.kind === 'axis') return
+      if (g.kind?.startsWith('mm')) {
+        setMmFocus((f) => (f === g.id ? null : g.id))
+        return
+      }
       // A first move at the hourglass waist: light only its futures (click again to clear).
       if (g.pivot) {
         setPivotId((p) => (p === g.id ? null : g.id))
@@ -601,6 +632,13 @@ export default function App() {
           grp.add(sp)
         }
         return grp
+      }
+      if (g.kind?.startsWith('mm')) {
+        const ev = g.kind === 'mmEvent'
+        const sp = sprite(g.label, ev ? 5 : 6, g.lit === false ? '#4a5266' : underGlow(ev ? '#e2e8f4' : g.color), 'rgba(6,9,18,0.72)')
+        sp.padding = 1.5
+        sp.position.y = 2.4 * Math.cbrt(g.val) + (ev ? 4 : 6)
+        return sp
       }
       if (g.kind === 'combLabel') {
         const c = ARCHETYPES[g.archetype].color
@@ -741,6 +779,23 @@ export default function App() {
       if (g.kind === 'dirLane') {
         return `<div class="tip"><b style="color:${DIR_COLORS[g.direction % DIR_COLORS.length]}">${esc(g.label)}</b><br>Every reality in this band follows this direction<br><span style="color:#7f8aa3">Click to see it on the right</span></div>`
       }
+      if (g.kind === 'mmNow') return '<div class="tip"><b>Now</b><br>Where every reality begins</div>'
+      if (g.kind === 'mmDir') {
+        return `<div class="tip"><b style="color:${g.color}">${esc(g.label)}</b><br>One of your directions. Its links show which events it makes more or less likely<br><span style="color:#7f8aa3">Click to light only its links</span></div>`
+      }
+      if (g.kind === 'mmOut') {
+        return `<div class="tip"><b style="color:${g.color}">${esc(g.label)}</b><br>How ${pct(g.share)} of realities end<br><span style="color:#7f8aa3">Click to light the events that lead here</span></div>`
+      }
+      if (g.kind === 'mmEvent') {
+        const ls = treeData?.links ?? []
+        const nm = (x) => (typeof x === 'object' ? x.label : x)
+        const into = ls.filter((l) => (l.target?.id ?? l.target) === g.id && l.why !== 'start').map((l) => nm(l.source))
+        const outOf = ls.filter((l) => (l.source?.id ?? l.source) === g.id).map((l) => nm(l.target))
+        return `<div class="tip"><b>${esc(g.label)}</b><br>Happens in ${pct(g.e.share)} of realities · usually around ${esc(timeLabel(g.e.tWhen))}<br>
+          ${into.length ? `<span style="color:#7f8aa3">Shaped by:</span> ${into.slice(0, 4).map(esc).join(' · ')}<br>` : ''}
+          ${outOf.length ? `<span style="color:#7f8aa3">Leads to:</span> ${outOf.slice(0, 5).map(esc).join(' · ')}<br>` : ''}
+          <span style="color:#7f8aa3">Click to light only its causes and consequences</span></div>`
+      }
       if (g.kind === 'driver') {
         return `<div class="tip"><b style="color:${g.color}">${esc(g.label)}</b> · ${esc(g.group)}<br>
           ${g.choice ? `Set to ${esc(g.choice)}` : `Set to ${g.value} of 100`}<br><span style="color:#7f8aa3">A root driver: it shapes which events happen below the waist</span></div>`
@@ -789,7 +844,7 @@ export default function App() {
         ${esc(words.metric)} ×${n.state.wealth.toFixed(1)} · Fulfilment ${n.state.fulfil.toFixed(0)} · Stress ${n.state.stress.toFixed(0)}<br>
         This step: ${pct(n.stepP)} likely${extra}${n.notes.length ? `<br><span style="color:#ff8a95">⚠ ${esc(n.notes[0].label)}</span>` : ''}</div>`
     },
-    [tree, view, words, metric]
+    [tree, view, words, metric, treeData]
   )
 
   const webNodeColorFn = useCallback((g) => (webLit && !webLit.has(g.id) ? dim(webNodeColor(g), 0.15) : webNodeColor(g)), [webLit])
@@ -873,14 +928,18 @@ export default function App() {
           linkOpacity={view === 'web' ? 0.6 : 0.55}
           linkWidth={view === 'web' ? (l) => Math.min(3, 0.3 + l.strength * 14) : (l) => l.width}
           linkResolution={5}
-          linkDirectionalParticles={view === 'web' ? (l) => (webLinkLit(l) && webLit ? 2 : 0) : 0}
+          linkDirectionalParticles={view === 'web' ? (l) => (webLinkLit(l) && webLit ? 2 : 0) : view === 'mindmap' ? (l) => (mmFocus && l.arrow ? 2 : 0) : 0}
+          linkDirectionalArrowLength={view === 'mindmap' ? (l) => (l.arrow ? 3.5 : 0) : 0}
+          linkDirectionalArrowRelPos={0.94}
+          linkCurvature={view === 'mindmap' ? 0.22 : 0}
+          linkLabel={view === 'mindmap' ? mmLinkLabel : undefined}
           linkDirectionalParticleWidth={1.4}
           dagMode={view === 'web' ? 'lr' : undefined}
           dagLevelDistance={view === 'web' ? 85 : undefined}
           enableNodeDrag={view === 'web'}
           onNodeClick={onNodeClick}
           onNodeHover={(g) => view === 'hourglass' && setHoverId(g?.kind === 'reality' ? g.id : null)}
-          onBackgroundClick={() => (view === 'web' ? setWebFocus(null) : setSelectedId(focus))}
+          onBackgroundClick={() => (view === 'web' ? setWebFocus(null) : view === 'mindmap' ? setMmFocus(null) : setSelectedId(focus))}
           d3AlphaDecay={view === 'web' ? 0.03 : 0.05}
           cooldownTicks={Infinity}
           cooldownTime={view === 'web' ? 4000 : 1200}
@@ -1088,6 +1147,8 @@ export default function App() {
             <span className="hint">
               {view === 'honeycomb'
                 ? 'One cell per reality, no gaps · wedge size = how many realities end that way · brightness = how likely each is · likeliest at the centre · click a cell'
+                : view === 'mindmap'
+                ? 'Every event, joined by what it makes more likely (teal) or less likely (red) · nearer the centre = earlier · click an event to trace it · hover a link to read it'
                 : view === 'hexagon'
                 ? 'Each facet = similar endings · neighbours are near-identical realities · the facet you look at opens up · click a facet to look there'
                 : view === 'fractal'
