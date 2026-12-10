@@ -51,7 +51,8 @@ import {
   webNodeColor,
 } from './views.js'
 import { buildGalaxy, buildLanes, buildRadial, buildRiver } from './layouts.js'
-import { buildBraid, buildCoral, buildHourglass, buildTerrain } from './shapes.js'
+import { buildBraid, buildCoral, buildHourglass } from './shapes.js'
+import { buildFractal, buildHex } from './patterns.js'
 
 const STORAGE_KEY = '1000-realities:v1'
 const LAYOUT_KEY = '1000-realities:layout:v1'
@@ -76,7 +77,8 @@ const VIEWS = [
   ['cone', 'Cone', 'Cone of plausibility: best, most likely and worst cases over time', '3D maps'],
   ['radial', 'Radial mind map', 'Now at the centre, futures branching outward, rings for time', '3D maps'],
   ['galaxy', 'Galaxy of outcomes', 'Endings grouped into constellations by outcome', '3D maps'],
-  ['terrain', 'Topography', 'A landscape of probability: likely futures carve valleys, rare rewards stand as peaks', '3D maps'],
+  ['hexagon', 'Hexagon eye', 'A compound eye: similar endings packed into hex facets, six directions pulling against each other', '3D maps'],
+  ['fractal', 'Fractal', 'One branching rule repeated at every scale; tipping points marked where the odds split hardest', '3D maps'],
   ['coral', 'Coral reef', 'Bundled where little changes, fracturing at hinge moments, dead-ending at collapse', '3D maps'],
   ['hourglass', 'Hourglass', 'Root drivers funnel into Now at the waist; futures flare out below by variance and theme', '3D maps'],
   ['braid', 'Braided river', 'Fine-grained runs: strands split apart and merge back into channels', 'Diagrams'],
@@ -113,10 +115,10 @@ const AXES_VIEWS = ['strands', 'all', 'cone']
 const DEPTH_VIEWS = ['strands', 'all', 'cone', 'radial']
 const LAYOUTS = {
   radial: buildRadial, river: buildRiver, galaxy: buildGalaxy, lanes: buildLanes,
-  terrain: buildTerrain, coral: buildCoral, braid: buildBraid, hourglass: buildHourglass,
+  hexagon: buildHex, fractal: buildFractal, coral: buildCoral, braid: buildBraid, hourglass: buildHourglass,
 }
 // Views drawn from fine-grained runs rather than the tree, and how many runs each uses.
-const RUN_VIEWS = { terrain: 1500, braid: 700 }
+const RUN_VIEWS = { braid: 700 }
 const ANIM_MS = 450
 
 const pct = (p) => (p >= 0.1 ? `${(p * 100).toFixed(0)}%` : p >= 0.001 ? `${(p * 100).toFixed(1)}%` : `${(p * 100).toFixed(2)}%`)
@@ -411,7 +413,7 @@ export default function App() {
   }, [])
   useEffect(() => {
     if (!bloom.current) return
-    const soft = view === 'web' || view === 'lanes' || view === 'terrain'
+    const soft = view === 'web' || view === 'lanes' || view === 'hexagon'
     bloom.current.strength = soft ? 0.22 : view === 'river' ? 0.45 : 0.75
     bloom.current.threshold = soft ? 0.6 : 0.35
   }, [view])
@@ -486,7 +488,7 @@ export default function App() {
         setWebFocus((f) => (f === g.id ? null : g.id))
         return
       }
-      if (g.kind === 'driver') return
+      if (g.kind === 'driver' || g.kind === 'axis') return
       // A first move at the hourglass waist: light only its futures (click again to clear).
       if (g.pivot) {
         setPivotId((p) => (p === g.id ? null : g.id))
@@ -636,7 +638,8 @@ export default function App() {
         sp.position.y = g.labelDy ?? 0
         return sp
       }
-      if (g.kind === 'channel') return null
+      if (g.kind === 'channel' || g.kind === 'hex') return null
+      if (g.kind === 'axis') return sprite(g.label, 5, g.dim ? '#7f8aa3' : '#aab3c5')
       if (g.kind === 'driver') {
         const sp = sprite(g.label, 3.2, dim(g.color, 0.85))
         sp.position.y = 5
@@ -665,7 +668,13 @@ export default function App() {
         return sp
       }
       if (g.hinge && !isSel) {
-        const sp = sprite(`⚡ Hinge · ${g.hinge.label}`, 4.2, '#ffe2a0', 'rgba(20,24,38,0.75)')
+        const sp = sprite(`⚡ ${g.hingeWord ?? 'Hinge'} · ${g.hinge.label}`, 4.2, underGlow('#ffe2a0'), 'rgba(6,9,18,0.88)')
+        sp.padding = 2
+        sp.borderRadius = 3
+        sp.borderWidth = 0.4
+        sp.borderColor = underGlow('#ffc53d', 0.25)
+        sp.material.depthTest = false
+        sp.renderOrder = 9
         sp.position.y = 9
         return sp
       }
@@ -716,6 +725,23 @@ export default function App() {
         return `<div class="tip"><b style="color:${g.color}">${esc(g.label)}</b> · ${esc(g.group)}<br>
           ${g.choice ? `Set to ${esc(g.choice)}` : `Set to ${g.value} of 100`}<br><span style="color:#7f8aa3">A root driver: it shapes which events happen below the waist</span></div>`
       }
+      if (g.kind === 'axis') return ''
+      if (g.kind === 'hex') {
+        const tot = Object.values(g.mix).reduce((a, b) => a + b, 0)
+        const mixRows = ARCHETYPE_ORDER.filter((a) => g.mix[a])
+          .sort((a, b) => g.mix[b] - g.mix[a])
+          .slice(0, 3)
+          .map((a) => `<span style="color:${ARCHETYPES[a].color}">${ARCHETYPES[a].name} ${pct(g.mix[a] / tot)}</span>`)
+          .join(' · ')
+        const dirRows = tree.directions.length
+          ? '<br>' +
+            Object.entries(g.dirs)
+              .sort((a, b) => b[1] - a[1])
+              .map(([d, p]) => `<span style="color:${DIR_COLORS[d % DIR_COLORS.length]}">${esc(tree.directions[d])} ${pct(p / tot)}</span>`)
+              .join(' · ')
+          : ''
+        return `<div class="tip"><b>${g.count.toLocaleString()} similar ${g.count === 1 ? 'reality' : 'realities'}</b> · ${pct(g.share)} of this map<br>${mixRows}${dirRows}<br><span style="color:#7f8aa3">Typical: ${metric.toLowerCase()} ×${g.top.state.wealth.toFixed(1)}, fulfilment ${g.top.state.fulfil.toFixed(0)}, stress ${g.top.state.stress.toFixed(0)} · click to look here</span></div>`
+      }
       if (g.kind === 'channel') {
         const a = ARCHETYPES[g.archetype]
         return `<div class="tip"><b>A channel</b> around ${esc(timeLabel(g.when))}<br>${pct(g.share)} of runs pass through here; most go on to <span style="color:${a.color}">${esc(a.name)}</span><br>
@@ -742,7 +768,7 @@ export default function App() {
         ${esc(words.metric)} ×${n.state.wealth.toFixed(1)} · Fulfilment ${n.state.fulfil.toFixed(0)} · Stress ${n.state.stress.toFixed(0)}<br>
         This step: ${pct(n.stepP)} likely${extra}${n.notes.length ? `<br><span style="color:#ff8a95">⚠ ${esc(n.notes[0].label)}</span>` : ''}</div>`
     },
-    [tree, view, words]
+    [tree, view, words, metric]
   )
 
   const webNodeColorFn = useCallback((g) => (webLit && !webLit.has(g.id) ? dim(webNodeColor(g), 0.15) : webNodeColor(g)), [webLit])
@@ -1039,9 +1065,11 @@ export default function App() {
               </span>
             ))}
             <span className="hint">
-              {view === 'terrain'
-                ? 'Valleys = where most realities end up · peaks = rare, high-reward realities · contour lines show probability · click a dot'
-                : view === 'coral'
+              {view === 'hexagon'
+                ? 'Each facet = similar endings · neighbours are near-identical realities · the facet you look at opens up · click a facet to look there'
+                : view === 'fractal'
+                  ? 'The same branching rule at every scale · drill into any branch and it looks like the whole · ⚡ tipping points split the odds hardest'
+                  : view === 'coral'
                   ? 'Branches stay bundled when little changes · ⚡ hinges are where the odds snap · dark red tips are dead ends · click any reality'
                   : view === 'braid'
                     ? 'Each faint thread is one fine-grained run · thick channels are where runs keep merging back to · click a channel'

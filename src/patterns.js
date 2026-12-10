@@ -1,0 +1,323 @@
+// Two of nature's ways of packing complexity into a space you can read:
+//   hexagon - a compound eye: endings binned into hex facets on a curved dome.
+//             Neighbouring facets are similar realities. Six fixed directions
+//             (more and less upside, fulfilment and stress) pull against each
+//             other at 120°, so leaning one way means giving up the opposite.
+//             The facet you are looking at opens up to show its realities;
+//             the rest stay as simple colour.
+//   fractal - the tree drawn with one rule repeated at every scale: each
+//             reality fans its futures out at a fixed angle and a fixed
+//             shrink, so drilling into any branch looks like the whole. The
+//             points where the odds split hardest are marked as tipping points.
+import * as THREE from 'three'
+import SpriteText from 'three-spritetext'
+import { ARCHETYPES, ARCHETYPE_ORDER, pathTo } from './engine.js'
+import { dim } from './views.js'
+
+const colorOf = (n) => ARCHETYPES[n.archetype].color
+const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x))
+const PATH = '#ffffff'
+
+function sprite(text, h, color, at) {
+  const s = new SpriteText(text)
+  s.textHeight = h
+  s.color = color
+  s.position.copy(at)
+  return s
+}
+
+function scopeOf(tree, ids, focus) {
+  const prefix = focus + '.'
+  const inside = ids.filter((id) => id === focus || id.startsWith(prefix))
+  const maxDepth = Math.max(...inside.map((id) => tree.nodes[id].depth))
+  return { inside, maxDepth, leaves: inside.filter((id) => tree.nodes[id].depth === maxDepth) }
+}
+
+// ---------- hexagon: the compound eye ----------
+
+const HS = 11 // facet size (centre to corner)
+const SCALE = 36 // world units per standard deviation
+const DOME = 240 // radius of the eye's curve
+const FOVEA = 1 // rings around the looked-at facet that open up
+// Six directions in three opposed pairs, 120° apart.
+const AXES = [
+  { key: 'wealth', angle: Math.PI / 2 },
+  { key: 'fulfil', angle: Math.PI / 2 + (2 * Math.PI) / 3 },
+  { key: 'stress', angle: Math.PI / 2 + (4 * Math.PI) / 3 },
+]
+
+const hexCenter = (q, r) => ({ x: HS * Math.sqrt(3) * (q + r / 2), y: HS * 1.5 * r })
+function hexRound(x, y) {
+  const q = ((Math.sqrt(3) / 3) * x - y / 3) / HS
+  const r = ((2 / 3) * y) / HS
+  let rx = Math.round(q)
+  let rz = Math.round(r)
+  const ry = Math.round(-q - r)
+  const dx = Math.abs(rx - q)
+  const dy = Math.abs(ry - (-q - r))
+  const dz = Math.abs(rz - r)
+  if (dx > dy && dx > dz) rx = -ry - rz
+  else if (dy <= dz) rz = -rx - ry
+  return [rx, rz]
+}
+const hexDist = (q1, r1, q2, r2) => (Math.abs(q1 - q2) + Math.abs(r1 - r2) + Math.abs(q1 + r1 - q2 - r2)) / 2
+// A point on the flat honeycomb, bent onto the dome (bulging toward the viewer).
+function onDome(x, y, lift = 0) {
+  const d = Math.hypot(x, y)
+  if (d < 1e-6) return new THREE.Vector3(0, 0, lift)
+  const th = d / DOME
+  const R = DOME + lift
+  return new THREE.Vector3((R * Math.sin(th) * x) / d, (R * Math.sin(th) * y) / d, R * Math.cos(th) - DOME)
+}
+
+export function buildHex({ tree, ids, focus, selected, metric }) {
+  const { leaves } = scopeOf(tree, ids, focus)
+  const ends = leaves.map((id) => tree.nodes[id])
+  const tot = ends.reduce((a, n) => a + n.p, 0) || 1
+  const val = {
+    wealth: (n) => Math.log(n.state.wealth),
+    fulfil: (n) => n.state.fulfil,
+    stress: (n) => n.state.stress,
+  }
+  const stats = Object.fromEntries(
+    AXES.map(({ key }) => {
+      const m = ends.reduce((a, n) => a + val[key](n) * n.p, 0) / tot
+      const sd = Math.sqrt(ends.reduce((a, n) => a + (val[key](n) - m) ** 2 * n.p, 0) / tot) || 1
+      return [key, { m, sd }]
+    })
+  )
+  // Each ending's place on the honeycomb: the sum of the three pulls.
+  const bins = new Map()
+  for (const n of ends) {
+    let x = 0
+    let y = 0
+    for (const { key, angle } of AXES) {
+      const z = clamp((val[key](n) - stats[key].m) / stats[key].sd, -2.6, 2.6)
+      x += Math.cos(angle) * z * SCALE
+      y += Math.sin(angle) * z * SCALE
+    }
+    const [q, r] = hexRound(x, y)
+    const k = `${q},${r}`
+    const b = bins.get(k) ?? { k, q, r, list: [], p: 0, mix: {}, dirs: {} }
+    b.list.push(n)
+    b.p += n.p
+    b.mix[n.archetype] = (b.mix[n.archetype] ?? 0) + n.p
+    if (n.direction != null) b.dirs[n.direction] = (b.dirs[n.direction] ?? 0) + n.p
+    bins.set(k, b)
+  }
+  const facets = [...bins.values()]
+  for (const b of facets) {
+    b.list.sort((x, y) => y.p - x.p)
+    b.top = b.list[0]
+    b.arch = ARCHETYPE_ORDER.reduce((a, c) => ((b.mix[c] ?? 0) > (b.mix[a] ?? 0) ? c : a))
+  }
+  const maxP = Math.max(...facets.map((b) => b.p))
+  // Where the eye is looking: the facet holding the selected reality, or the middle.
+  const look = facets.find((b) => b.list.some((n) => n.id === selected)) ?? null
+  const lookAt = look ?? facets.reduce((a, b) => (hexDist(b.q, b.r, 0, 0) < hexDist(a.q, a.r, 0, 0) || (hexDist(b.q, b.r, 0, 0) === hexDist(a.q, a.r, 0, 0) && b.p > a.p) ? b : a))
+  const sel = new Set(pathTo(tree, selected))
+
+  const nodes = []
+  for (const b of facets) {
+    const c = hexCenter(b.q, b.r)
+    const rel = Math.sqrt(b.p / maxP)
+    const open = hexDist(b.q, b.r, lookAt.q, lookAt.r) <= FOVEA
+    b.open = open
+    b.rel = rel
+    const at = onDome(c.x, c.y, 1.5)
+    if (open) {
+      // The looked-at facets show their realities: the likeliest in the middle, the rest in a ring.
+      const show = b.list.slice(0, 7)
+      show.forEach((n, i) => {
+        const a = ((i - 1) / 6) * Math.PI * 2 + Math.PI / 6
+        const rr = i === 0 ? 0 : HS * 0.5
+        const pos = onDome(c.x + rr * Math.cos(a), c.y + rr * Math.sin(a), 3)
+        const nrel = Math.sqrt(n.p / b.top.p)
+        const on = sel.has(n.id)
+        nodes.push({
+          id: n.id, kind: 'reality', n, x: pos.x, y: pos.y, z: pos.z,
+          color: on ? PATH : dim(colorOf(n), 0.35 + 0.65 * nrel), val: on ? 2.4 : 0.5 + 1.6 * nrel, bright: 1,
+        })
+      })
+    } else {
+      nodes.push({
+        // A lens over each facet, big enough to click, dim enough to read as glass.
+        id: `hx:${b.k}`, kind: 'hex', x: at.x, y: at.y, z: at.z, val: 2.2 + 1.3 * rel,
+        color: dim(ARCHETYPES[b.arch].color, 0.18 + 0.5 * rel), pick: b.top.id,
+        count: b.list.length, share: b.p / tot, mix: b.mix, dirs: b.dirs, arch: b.arch, top: b.top,
+      })
+    }
+  }
+
+  const maxRing = Math.max(...facets.map((b) => hexDist(b.q, b.r, 0, 0))) + 1
+  const holds = (b) => b.list.some((n) => sel.has(n.id))
+  const decor = () => {
+    const g = new THREE.Group()
+    // The bare honeycomb of the eye, every cell out to the rim.
+    const grid = []
+    const corner = (cx, cy, i, s = HS) => {
+      const a = (Math.PI / 3) * i + Math.PI / 6
+      return [cx + s * Math.cos(a), cy + s * Math.sin(a)]
+    }
+    for (let q = -maxRing; q <= maxRing; q++) {
+      for (let r = -maxRing; r <= maxRing; r++) {
+        if (hexDist(q, r, 0, 0) > maxRing) continue
+        const c = hexCenter(q, r)
+        for (let i = 0; i < 6; i++) {
+          const [x1, y1] = corner(c.x, c.y, i)
+          const [x2, y2] = corner(c.x, c.y, i + 1)
+          grid.push(onDome(x1, y1), onDome(x2, y2))
+        }
+      }
+    }
+    g.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(grid), new THREE.LineBasicMaterial({ color: 0x2a3250, transparent: true, opacity: 0.55 })))
+    // Filled facets, inset a little so the seams show like a real compound eye.
+    for (const b of facets) {
+      const c = hexCenter(b.q, b.r)
+      const s = HS * 0.9
+      const ring = []
+      for (let i = 0; i <= 6; i++) {
+        const [x, y] = corner(c.x, c.y, i, s)
+        ring.push(onDome(x, y, 0.5))
+      }
+      const centre = onDome(c.x, c.y, 0.5)
+      const pos = []
+      for (let i = 0; i < 6; i++) pos.push(centre.x, centre.y, centre.z, ring[i].x, ring[i].y, ring[i].z, ring[i + 1].x, ring[i + 1].y, ring[i + 1].z)
+      const geo = new THREE.BufferGeometry()
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
+      const color = new THREE.Color(dim(ARCHETYPES[b.arch].color, b.open ? 0.55 : 0.2 + 0.55 * b.rel))
+      g.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: b.open ? 0.32 : 0.82, side: THREE.DoubleSide, depthWrite: false })))
+      const edge = holds(b) ? 0xffffff : b.open ? 0xaab3c5 : new THREE.Color(dim(ARCHETYPES[b.arch].color, 0.25 + 0.6 * b.rel))
+      g.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(ring), new THREE.LineBasicMaterial({ color: edge, transparent: true, opacity: holds(b) ? 1 : 0.9 })))
+    }
+    // Decoration never catches the mouse, so the lenses and realities on top stay clickable.
+    g.traverse((o) => {
+      o.raycast = () => {}
+    })
+    return g
+  }
+  // The six directions at the rim, as label nodes so the camera frames them too.
+  const rim = (maxRing + 1.6) * HS * 1.5
+  const names = {
+    wealth: [`More ${metric.toLowerCase()}`, `Less ${metric.toLowerCase()}`],
+    fulfil: ['More fulfilment', 'Less fulfilment'],
+    stress: ['More stress', 'Less stress'],
+  }
+  for (const { key, angle } of AXES) {
+    ;[0, 1].forEach((side) => {
+      const a = angle + side * Math.PI
+      const p = onDome(rim * Math.cos(a), rim * Math.sin(a), 2)
+      nodes.push({ id: `hxa:${key}:${side}`, kind: 'axis', label: `${side === 0 ? '▲' : '▽'} ${names[key][side]}`, dim: side === 1, x: p.x, y: p.y, z: p.z, val: 0.01, color: '#0b0f1a' })
+    })
+  }
+  return { nodes, links: [], decor, facets: facets.length }
+}
+
+// ---------- fractal ----------
+
+const RATIO = 0.47 // each level is this much smaller than the one above
+const FAN = (4 * Math.PI) / 3 // 240°: a hexagon's worth of directions, minus the way back
+
+export function buildFractal({ tree, ids, focus, selected }) {
+  const { inside, leaves } = scopeOf(tree, ids, focus)
+  const set = new Set(inside)
+  const f = tree.nodes[focus]
+  const sel = new Set(pathTo(tree, selected))
+  const maxP = {}
+  for (const id of inside) maxP[tree.nodes[id].depth] = Math.max(maxP[tree.nodes[id].depth] ?? 0, tree.nodes[id].p)
+
+  // Tipping points: where the odds of each ending depend most on which branch comes next.
+  const mix = new Map()
+  for (const id of leaves) {
+    const leaf = tree.nodes[id]
+    for (let cur = id; cur && set.has(cur); cur = tree.nodes[cur].parent) {
+      const m = mix.get(cur) ?? {}
+      m[leaf.archetype] = (m[leaf.archetype] ?? 0) + leaf.p
+      mix.set(cur, m)
+    }
+  }
+  const share = (id) => {
+    const m = mix.get(id) ?? {}
+    const t = Object.values(m).reduce((a, b) => a + b, 0) || 1
+    return Object.fromEntries(ARCHETYPE_ORDER.map((a) => [a, (m[a] ?? 0) / t]))
+  }
+  const split = (id) => {
+    const kids = tree.nodes[id].children.filter((c) => set.has(c))
+    if (kids.length < 2) return 0
+    const here = share(id)
+    const t = kids.reduce((a, c) => a + tree.nodes[c].p, 0)
+    let s = 0
+    for (const c of kids) {
+      const sc = share(c)
+      let tv = 0
+      for (const a of ARCHETYPE_ORDER) tv += Math.abs(sc[a] - here[a])
+      s += (tree.nodes[c].p / t) * tv * 0.5
+    }
+    return s
+  }
+  const ranked = inside
+    .filter((id) => tree.nodes[id].children.length && id !== focus)
+    .map((id) => [id, split(id)])
+    .sort((a, b) => b[1] * Math.sqrt(tree.nodes[b[0]].p) - a[1] * Math.sqrt(tree.nodes[a[0]].p))
+  const tips = new Set(ranked.slice(0, 5).filter(([, s]) => s > 0.12).map(([id]) => id))
+
+  const nodes = []
+  const links = []
+  const shells = []
+  const L0 = 115
+  const place = (id, x, y, dir, len) => {
+    const n = tree.nodes[id]
+    const lvl = n.depth - f.depth
+    const rel = Math.sqrt(n.p / maxP[n.depth])
+    const on = sel.has(id)
+    const isFocus = id === focus
+    const bright = isFocus || on ? 1 : 0.1 + 0.9 * rel
+    const shrink = Math.pow(0.66, Math.max(0, lvl - 1))
+    nodes.push({
+      id, kind: 'reality', n, x, y, z: -lvl * 5,
+      color: on && !isFocus ? PATH : dim(colorOf(n), bright), bright,
+      val: isFocus ? 4 : on ? 2.6 : Math.max(0.12, (0.4 + 3 * rel) * shrink),
+      hinge: tips.has(id) ? { label: tree.labels[n.depth] } : null, hingeWord: 'Tipping point',
+    })
+    if (lvl >= 1 && lvl <= 2) shells.push({ x, y, z: -lvl * 5, r: len * 0.92, lvl, tip: tips.has(id) })
+    // The same rule at every scale: fan the futures across 240°, pointing away from where we came from.
+    const kids = n.children
+      .filter((c) => set.has(c))
+      .sort((a, b) => ARCHETYPE_ORDER.indexOf(tree.nodes[a].archetype) - ARCHETYPE_ORDER.indexOf(tree.nodes[b].archetype) || tree.nodes[b].p - tree.nodes[a].p)
+    const k = kids.length
+    kids.forEach((c, i) => {
+      const a = isFocus ? Math.PI / 2 + (i / k) * Math.PI * 2 : k === 1 ? dir : dir - FAN / 2 + (FAN * (i + 0.5)) / k
+      const cx = x + len * Math.cos(a)
+      const cy = y + len * Math.sin(a)
+      const cn = tree.nodes[c]
+      const crel = Math.sqrt(cn.p / maxP[cn.depth])
+      const path = on && sel.has(c)
+      links.push({
+        source: id, target: c, kind: 'reality',
+        color: path ? PATH : dim(colorOf(cn), (0.1 + 0.9 * crel) * 0.85),
+        width: path ? 1.5 : Math.max(0.06, (0.15 + 2.2 * crel * crel) * Math.pow(0.7, lvl)),
+      })
+      place(c, cx, cy, a, len * RATIO)
+    })
+  }
+  place(focus, 0, 0, Math.PI / 2, L0)
+
+  // Faint hexagons around the first two levels: the space each branch's whole future fits inside.
+  const decor = () => {
+    const g = new THREE.Group()
+    for (const s of shells) {
+      const pts = []
+      for (let i = 0; i <= 6; i++) {
+        const a = (Math.PI / 3) * i + Math.PI / 6
+        pts.push(new THREE.Vector3(s.x + s.r * Math.cos(a), s.y + s.r * Math.sin(a), s.z - 1))
+      }
+      const color = s.tip ? 0xffc53d : s.lvl === 1 ? 0x39425c : 0x262e44
+      g.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color, transparent: true, opacity: s.tip ? 0.8 : 0.7 })))
+    }
+    g.traverse((o) => {
+      o.raycast = () => {}
+    })
+    return g
+  }
+  return { nodes, links, decor }
+}
