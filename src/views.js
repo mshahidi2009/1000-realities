@@ -10,8 +10,18 @@ export const BG = '#05070d'
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x))
 
 // ---------- axes ----------
-// X: time, log-spread across the same width whatever the horizon.
-export const X = (t, h) => (Math.log2(1 + (t * 10) / h) / Math.log2(11)) * 270 - 135
+// X: time. The steps the tree grows at (Now, then 5%, 10%, 20%, 50% and 100% of
+// the horizon) sit in evenly spaced columns, so early moments are not squeezed
+// together; times in between are placed proportionally within their column gap.
+export const X_HALF = 170
+const T_KNOTS = [0, 0.05, 0.1, 0.2, 0.5, 1]
+export const X = (t, h) => {
+  const f = clamp(t / h, 0, 1)
+  let i = 1
+  while (i < T_KNOTS.length - 1 && f > T_KNOTS[i]) i++
+  const u = (f - T_KNOTS[i - 1]) / (T_KNOTS[i] - T_KNOTS[i - 1])
+  return ((i - 1 + u) / (T_KNOTS.length - 1)) * 2 * X_HALF - X_HALF
+}
 // Y: material upside, log scale.
 export const Y = (w) => clamp(Math.log10(w), -1.6, 2.2) * 78
 
@@ -164,16 +174,17 @@ export function buildTreeView({ tree, ids, focus, selected, zMode, mode }) {
       nodes.set(b.id, {
         id: b.id, kind: 'bundle', b: { ...b, share },
         x: b.sx / b.p, y: b.sy / b.p, z: b.sz / b.p,
-        color: dim(ARCHETYPES[b.archetype].color, bright), val: cone ? 0.8 + share * 12 : 1.5 + share * 70, bright,
+        color: dim(ARCHETYPES[b.archetype].color, bright), val: cone ? 0.8 + share * 12 : 1 + share * 26, bright,
       })
     }
+    if (!cone) declutter(nodes)
     // Labels for the strands at the horizon: nudge apart any that would overlap (within each band).
     const allEnds = [...nodes.values()].filter((nd) => nd.kind === 'bundle' && nd.b.depth === tree.steps.length - 1)
     for (const lane of new Set(allEnds.map((nd) => nd.b.direction))) {
       const ends = allEnds.filter((nd) => nd.b.direction === lane).sort((p, q) => q.y - p.y)
       let lastY = Infinity
       for (const nd of ends) {
-        const want = Math.min(nd.y, lastY - 7)
+        const want = Math.min(nd.y, lastY - 10)
         nd.labelDy = want - nd.y
         lastY = want
       }
@@ -207,6 +218,31 @@ export function buildTreeView({ tree, ids, focus, selected, zMode, mode }) {
   if (mode === 'strands') spreadDepth(tree, nodes)
   addLaneLabels(tree, nodes, lanes, ids)
   return { nodes: [...nodes.values()], links }
+}
+
+// Strands at the same moment (and in the same direction's band) whose balls would
+// touch are pushed apart vertically, just enough to leave a small gap, keeping
+// their order and their average height.
+const REL = 2.4 // the map's nodeRelSize: a ball's radius is REL * cbrt(val)
+function declutter(nodes) {
+  const groups = new Map()
+  for (const nd of nodes.values()) {
+    if (nd.kind !== 'bundle') continue
+    const k = `${nd.b.depth}:${nd.b.direction}`
+    groups.set(k, [...(groups.get(k) ?? []), nd])
+  }
+  for (const list of groups.values()) {
+    if (list.length < 2) continue
+    list.sort((p, q) => p.y - q.y)
+    const mean = list.reduce((a, nd) => a + nd.y, 0) / list.length
+    const r = (nd) => REL * Math.cbrt(nd.val)
+    for (let i = 1; i < list.length; i++) {
+      const min = list[i - 1].y + r(list[i - 1]) + r(list[i]) + 7
+      if (list[i].y < min) list[i].y = min
+    }
+    const shift = mean - list.reduce((a, nd) => a + nd.y, 0) / list.length
+    for (const nd of list) nd.y += shift
+  }
 }
 
 // Bundling averages similar realities together, which pulls every strand towards

@@ -223,11 +223,47 @@ export default function App() {
   const focus = nearest(tree, focusId)
   const selected = nearest(tree, selectedId)
 
+  // Frame the whole map (see onEngineStop). Reassigned every render so it sees the current view.
+  const fitRef = useRef(() => {})
+  fitRef.current = () => {
+    // Cone view now has a dot per strand, so fitting the nodes frames the cone too,
+    // whatever the width of the map.
+    // Flat diagrams are read head-on.
+    // zoomToFit always looks straight down the z axis. Layouts with their own
+    // viewing angle fit first, then swing the camera round to that angle.
+    const fg = fgRef.current
+    // Strands carry their names to the right of the horizon, so leave room for them.
+    const pad = view === 'cone' ? 45 : view === 'strands' ? 150 : 30
+    const cam = treeData?.camera
+    if (!fg) return
+    // The fit measures objects where they were last drawn; bring every one up to date
+    // first, or freshly added nodes still count as sitting at the origin.
+    // Measure on the next drawn frame, once every node sits where it belongs.
+    requestAnimationFrame(() => {
+      fg.scene().updateMatrixWorld(true)
+      if (!cam) {
+        fg.zoomToFit(700, pad)
+        return
+      }
+      fg.zoomToFit(0, pad)
+      const t = fg.controls().target.clone()
+      const d = fg.camera().position.distanceTo(t) * 1.35
+      const dir = new THREE.Vector3(cam.x, cam.y, cam.z).normalize()
+      fg.cameraPosition({ x: t.x + dir.x * d, y: t.y + dir.y * d, z: t.z + dir.z * d }, t, 700)
+    })
+  }
+
   // Sprouting: after a reroll or a new what-if, the branch grows out one step at a time.
   useEffect(() => {
     if (sprout.depth >= tree.steps.length - 1) {
       fitOnStop.current = true
-      return
+      // Once the last step has glided into place, frame the grown map.
+      const id = setTimeout(() => {
+        if (!fitOnStop.current) return
+        fitOnStop.current = false
+        fitRef.current()
+      }, ANIM_MS + 250)
+      return () => clearTimeout(id)
     }
     const id = setTimeout(() => setSprout((s) => ({ ...s, depth: s.depth + 1 })), 160)
     return () => clearTimeout(id)
@@ -945,25 +981,10 @@ export default function App() {
           cooldownTime={view === 'web' ? 4000 : 1200}
           onEngineStop={() => {
             if (!fitOnStop.current) return
+            // Still growing out of Now: the end of the growing does the fit.
+            if (sprout.depth < tree.steps.length - 1) return
             fitOnStop.current = false
-            // Cone view now has a dot per strand, so fitting the nodes frames the cone too,
-            // whatever the width of the map.
-            // Flat diagrams are read head-on.
-            // zoomToFit always looks straight down the z axis. Layouts with their own
-            // viewing angle fit first, then swing the camera round to that angle.
-            const fg = fgRef.current
-            const pad = view === 'cone' ? 45 : 30
-            const cam = treeData?.camera
-            if (!fg) return
-            if (!cam) {
-              fg.zoomToFit(700, pad)
-              return
-            }
-            fg.zoomToFit(0, pad)
-            const t = fg.controls().target.clone()
-            const d = fg.camera().position.distanceTo(t) * 1.35
-            const dir = new THREE.Vector3(cam.x, cam.y, cam.z).normalize()
-            fg.cameraPosition({ x: t.x + dir.x * d, y: t.y + dir.y * d, z: t.z + dir.z * d }, t, 700)
+            fitRef.current()
           }}
         />
 

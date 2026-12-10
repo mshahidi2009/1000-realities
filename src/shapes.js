@@ -6,7 +6,7 @@
 import * as THREE from 'three'
 import SpriteText from 'three-spritetext'
 import { ARCHETYPES, ARCHETYPE_ORDER, MILESTONE_KINDS, pathTo } from './engine.js'
-import { X, Y, dim } from './views.js'
+import { X, X_HALF, Y, dim } from './views.js'
 
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x))
 const colorOf = (n) => ARCHETYPES[n.archetype].color
@@ -277,7 +277,7 @@ export function buildHourglass({ tree, ids, focus, selected, milestones, drivers
   const depths = [...new Set(inside.map((id) => tree.nodes[id].depth))].sort((a, b) => a - b)
   const first = depths[1]
   // Vertical position: Now at 0, the first moves just under the waist, later moments further down.
-  const T = (t) => X(t, h) + 135
+  const T = (t) => ((X(t, h) + X_HALF) * 135) / X_HALF
   const yOf = (n) => (n.depth === f.depth ? 0 : -(22 + (T(n.t) - T(tree.steps[first])) * 0.95))
 
   // How far each reality strays from the likely middle at its moment, as a probability-weighted rank.
