@@ -5,6 +5,8 @@
 //             other at 120°, so leaning one way means giving up the opposite.
 //             The facet you are looking at opens up to show its realities;
 //             the rest stay as simple colour.
+//   honeycomb - the calm one: every reality one cell, packed with no gaps,
+//             six outcomes as six wedges, likeliest at the centre
 //   fractal - the tree drawn with one rule repeated at every scale: each
 //             reality fans its futures out at a fixed angle and a fixed
 //             shrink, so drilling into any branch looks like the whole. The
@@ -320,4 +322,168 @@ export function buildFractal({ tree, ids, focus, selected }) {
     return g
   }
   return { nodes, links, decor }
+}
+
+// ---------- honeycomb: order out of the chaos ----------
+// Every reality is one cell, packed edge to edge with no gaps, so the area an
+// outcome covers is exactly its share. The six outcomes take the six wedges of
+// one hexagon, sized by how many realities end that way; brightness is how
+// likely each one is, so a big dim wedge is many long shots. Inside each wedge the
+// likeliest realities sit nearest Now at the centre and the rare ones at the
+// rim. Walls between outcomes meet at 120°, the balanced, low-energy junction
+// a real comb settles into.
+
+const CELL = 6
+
+export function buildHoneycomb({ tree, ids, focus, selected }) {
+  const { leaves } = scopeOf(tree, ids, focus)
+  // Drilled all the way into one reality: it is the whole comb.
+  const single = leaves.length === 1 && leaves[0] === focus
+  const ends = single ? [tree.nodes[focus]] : leaves.map((id) => tree.nodes[id]).filter((n) => n.id !== focus)
+  const N = ends.length
+  // Nothing has grown yet (the tree is still sprouting from Now): just Now.
+  if (ends.some((n) => !ARCHETYPE_ORDER.includes(n.archetype))) {
+    return { nodes: [{ id: focus, kind: 'reality', n: tree.nodes[focus], x: 0, y: 0, z: 1, color: '#e8ecf5', val: 3, bright: 1 }], links: [], decor: null, flat: true }
+  }
+  // Rings of cells around the centre until every reality has one.
+  let R = 1
+  while (3 * R * (R + 1) < N) R++
+  const cells = []
+  for (let q = -R; q <= R; q++) {
+    for (let r = -R; r <= R; r++) {
+      const ring = hexDist(q, r, 0, 0)
+      if (ring === 0 || ring > R) continue
+      const c = { x: CELL * Math.sqrt(3) * (q + r / 2), y: CELL * 1.5 * r }
+      // Angle measured clockwise from the top, so the wedges read like a clock.
+      let a = Math.atan2(c.x, c.y)
+      if (a < 0) a += Math.PI * 2
+      cells.push({ q, r, ring, a, ...c, n: null })
+    }
+  }
+  // Wedges: walk round the comb by angle, giving each outcome as many cells as it has realities.
+  cells.sort((p, q) => p.a - q.a || p.ring - q.ring)
+  const byArch = Object.fromEntries(ARCHETYPE_ORDER.map((a) => [a, []]))
+  for (const n of ends) byArch[n.archetype].push(n)
+  const present = ARCHETYPE_ORDER.filter((a) => byArch[a].length)
+  // Spread the spare cells (the comb is a little bigger than needed) evenly through the wedges.
+  const spare = cells.length - N
+  let at = 0
+  const wedges = []
+  present.forEach((a, i) => {
+    const list = byArch[a].sort((p, q) => q.p - p.p)
+    const extra = Math.round((spare * (i + 1)) / present.length) - Math.round((spare * i) / present.length)
+    const mine = cells.slice(at, at + list.length + extra)
+    at += list.length + extra
+    // Likeliest nearest the centre.
+    mine.sort((p, q) => p.ring - q.ring || p.a - q.a)
+    list.forEach((n, j) => {
+      mine[j].n = n
+    })
+    mine.forEach((c) => {
+      c.arch = a
+    })
+    const share = list.reduce((s, n) => s + n.p, 0) / ends.reduce((s, n) => s + n.p, 0)
+    wedges.push({ a, cells: mine, count: list.length, share, top: list[0] })
+  })
+  const maxP = Math.max(...ends.map((n) => n.p))
+  const sel = new Set(pathTo(tree, selected))
+  const f = tree.nodes[focus]
+
+  const nodes = single ? [] : [{ id: focus, kind: 'reality', n: f, x: 0, y: 0, z: 1, color: '#e8ecf5', val: 3, bright: 1 }]
+  // Any cell the wedges did not reach joins the last wedge.
+  for (const c of cells) c.arch ??= present.at(-1)
+  for (const c of cells) {
+    if (!c.n) continue
+    const rel = Math.sqrt(c.n.p / maxP)
+    const on = sel.has(c.n.id)
+    c.rel = rel
+    nodes.push({
+      id: c.n.id, kind: 'reality', n: c.n, x: c.x, y: c.y, z: 0.8, cell: CELL,
+      color: on ? PATH : dim(colorOf(c.n), 0.22 + 0.6 * rel), val: on ? 1.4 : 0.45 + 0.4 * rel, bright: rel,
+    })
+  }
+  // Each outcome's name in the middle of its wedge.
+  for (const w of wedges) {
+    const filled = w.cells.filter((c) => c.n)
+    if (!filled.length) continue
+    const ax = w.cells.reduce((s, c) => s + Math.sin(c.a), 0)
+    const ay = w.cells.reduce((s, c) => s + Math.cos(c.a), 0)
+    const ang = Math.atan2(ax, ay)
+    const rad = (R + 2) * CELL * 1.6
+    nodes.push({
+      id: `hc:${w.a}`, kind: 'combLabel', archetype: w.a, label: `${ARCHETYPES[w.a].name} · ${w.count.toLocaleString()} ${w.count === 1 ? 'reality' : 'realities'} · ${Math.round(w.share * 100)}% likely`,
+      x: rad * Math.sin(ang), y: rad * Math.cos(ang), z: 2, val: 0.01, color: '#0b0f1a', pick: w.top.id,
+    })
+  }
+
+  const decor = () => {
+    const g = new THREE.Group()
+    // Wax: every cell as a flat hexagon, inset a hair so the comb's own walls show.
+    const pos = []
+    const col = []
+    const tmp = new THREE.Color()
+    const corner = (cx, cy, i, s) => {
+      const a = (Math.PI / 3) * i + Math.PI / 6
+      return [cx + s * Math.cos(a), cy + s * Math.sin(a)]
+    }
+    const addCell = (cx, cy, color, s = CELL * 0.93) => {
+      for (let i = 0; i < 6; i++) {
+        const [x1, y1] = corner(cx, cy, i, s)
+        const [x2, y2] = corner(cx, cy, i + 1, s)
+        pos.push(cx, cy, 0, x1, y1, 0, x2, y2, 0)
+        for (let k = 0; k < 3; k++) col.push(color.r, color.g, color.b)
+      }
+    }
+    addCell(0, 0, tmp.set('#2a3042'))
+    for (const c of cells) {
+      if (c.n) addCell(c.x, c.y, tmp.set(dim(colorOf(c.n), 0.16 + 0.5 * c.rel)))
+      else addCell(c.x, c.y, tmp.set(dim(ARCHETYPES[c.arch]?.color ?? '#39425c', 0.07)))
+    }
+    const geo = new THREE.BufferGeometry()
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3))
+    g.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide })))
+    // Walls between outcomes: a cell edge is a wall when its neighbour belongs to another outcome.
+    const key = (q, r) => `${q},${r}`
+    const archAt = new Map(cells.map((c) => [key(c.q, c.r), c.arch]))
+    archAt.set(key(0, 0), 'origin')
+    const NB = [[1, 0], [0, 1], [-1, 1], [-1, 0], [0, -1], [1, -1]]
+    const walls = []
+    const rim = []
+    for (const c of cells) {
+      NB.forEach(([dq, dr]) => {
+        const other = archAt.get(key(c.q + dq, c.r + dr))
+        if (other === c.arch) return
+        // The shared edge sits halfway towards the neighbour, at right angles to it.
+        const nx = CELL * Math.sqrt(3) * (dq + dr / 2)
+        const ny = CELL * 1.5 * dr
+        const mx = c.x + nx / 2
+        const my = c.y + ny / 2
+        const len = Math.hypot(nx, ny)
+        const ux = -ny / len
+        const uy = nx / len
+        const h = CELL / 2
+        const seg = [new THREE.Vector3(mx + ux * h, my + uy * h, 0.4), new THREE.Vector3(mx - ux * h, my - uy * h, 0.4)]
+        if (other === undefined) rim.push(...seg)
+        else if (other !== 'origin') walls.push(...seg)
+      })
+    }
+    g.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(walls), new THREE.LineBasicMaterial({ color: 0xd8dce6, transparent: true, opacity: 0.75 })))
+    g.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(rim), new THREE.LineBasicMaterial({ color: 0x5a6480, transparent: true, opacity: 0.8 })))
+    // The selected reality's cell, outlined.
+    const selCell = cells.find((c) => c.n && c.n.id === selected)
+    if (selCell) {
+      const pts = []
+      for (let i = 0; i <= 6; i++) {
+        const [x, y] = corner(selCell.x, selCell.y, i, CELL)
+        pts.push(new THREE.Vector3(x, y, 0.6))
+      }
+      g.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: 0xffffff })))
+    }
+    g.traverse((o) => {
+      o.raycast = () => {}
+    })
+    return g
+  }
+  return { nodes, links: [], decor, flat: true }
 }

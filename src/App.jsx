@@ -52,7 +52,7 @@ import {
 } from './views.js'
 import { buildGalaxy, buildLanes, buildRadial, buildRiver } from './layouts.js'
 import { buildBraid, buildCoral, buildHourglass } from './shapes.js'
-import { buildFractal, buildHex } from './patterns.js'
+import { buildFractal, buildHex, buildHoneycomb } from './patterns.js'
 
 const STORAGE_KEY = '1000-realities:v1'
 const LAYOUT_KEY = '1000-realities:layout:v1'
@@ -81,6 +81,7 @@ const VIEWS = [
   ['fractal', 'Fractal', 'One branching rule repeated at every scale; tipping points marked where the odds split hardest', '3D maps'],
   ['coral', 'Coral reef', 'Bundled where little changes, fracturing at hinge moments, dead-ending at collapse', '3D maps'],
   ['hourglass', 'Hourglass', 'Root drivers funnel into Now at the waist; futures flare out below by variance and theme', '3D maps'],
+  ['honeycomb', 'Honeycomb', 'The calm view: every reality one cell, packed with no gaps; each outcome a wedge, likeliest at the centre', 'Diagrams'],
   ['braid', 'Braided river', 'Fine-grained runs: strands split apart and merge back into channels', 'Diagrams'],
   ['river', 'Flow river', 'How realities flow between outcomes over time', 'Diagrams'],
   ['lanes', 'Timeline lanes', 'One lane per outcome, with the events and traps that lead there', 'Diagrams'],
@@ -115,7 +116,7 @@ const AXES_VIEWS = ['strands', 'all', 'cone']
 const DEPTH_VIEWS = ['strands', 'all', 'cone', 'radial']
 const LAYOUTS = {
   radial: buildRadial, river: buildRiver, galaxy: buildGalaxy, lanes: buildLanes,
-  hexagon: buildHex, fractal: buildFractal, coral: buildCoral, braid: buildBraid, hourglass: buildHourglass,
+  hexagon: buildHex, honeycomb: buildHoneycomb, fractal: buildFractal, coral: buildCoral, braid: buildBraid, hourglass: buildHourglass,
 }
 // Views drawn from fine-grained runs rather than the tree, and how many runs each uses.
 const RUN_VIEWS = { braid: 700 }
@@ -413,7 +414,7 @@ export default function App() {
   }, [])
   useEffect(() => {
     if (!bloom.current) return
-    const soft = view === 'web' || view === 'lanes' || view === 'hexagon'
+    const soft = view === 'web' || view === 'lanes' || view === 'hexagon' || view === 'honeycomb'
     bloom.current.strength = soft ? 0.22 : view === 'river' ? 0.45 : 0.75
     bloom.current.threshold = soft ? 0.6 : 0.35
   }, [view])
@@ -566,6 +567,15 @@ export default function App() {
 
   const nodeThreeObject = useCallback(
     (g) => {
+      // Honeycomb: an invisible hexagon the size of the cell, so the whole cell is clickable.
+      if (g.cell) {
+        const hit = new THREE.Mesh(
+          new THREE.CircleGeometry(g.cell, 6).rotateZ(Math.PI / 6),
+          new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }),
+        )
+        hit.position.z = -0.4
+        return hit
+      }
       const sprite = (text, h, color, bg) => {
         const sp = new SpriteText(text)
         sp.textHeight = h
@@ -591,6 +601,16 @@ export default function App() {
           grp.add(sp)
         }
         return grp
+      }
+      if (g.kind === 'combLabel') {
+        const c = ARCHETYPES[g.archetype].color
+        const sp = sprite(g.label, 6, underGlow(c), 'rgba(6,9,18,0.85)')
+        sp.fontWeight = '600'
+        sp.padding = 3
+        sp.borderWidth = 0.5
+        sp.borderRadius = 4
+        sp.borderColor = underGlow(c, 0.22)
+        return sp
       }
       if (g.kind === 'dirLane') {
         const c = DIR_COLORS[g.direction % DIR_COLORS.length]
@@ -726,6 +746,7 @@ export default function App() {
           ${g.choice ? `Set to ${esc(g.choice)}` : `Set to ${g.value} of 100`}<br><span style="color:#7f8aa3">A root driver: it shapes which events happen below the waist</span></div>`
       }
       if (g.kind === 'axis') return ''
+      if (g.kind === 'combLabel') return `<div class="tip"><b style="color:${ARCHETYPES[g.archetype].color}">${esc(g.label)}</b><br><span style="color:#7f8aa3">Click to see its most likely reality</span></div>`
       if (g.kind === 'hex') {
         const tot = Object.values(g.mix).reduce((a, b) => a + b, 0)
         const mixRows = ARCHETYPE_ORDER.filter((a) => g.mix[a])
@@ -1065,7 +1086,9 @@ export default function App() {
               </span>
             ))}
             <span className="hint">
-              {view === 'hexagon'
+              {view === 'honeycomb'
+                ? 'One cell per reality, no gaps · wedge size = how many realities end that way · brightness = how likely each is · likeliest at the centre · click a cell'
+                : view === 'hexagon'
                 ? 'Each facet = similar endings · neighbours are near-identical realities · the facet you look at opens up · click a facet to look there'
                 : view === 'fractal'
                   ? 'The same branching rule at every scale · drill into any branch and it looks like the whole · ⚡ tipping points split the odds hardest'
