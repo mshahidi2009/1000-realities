@@ -61,7 +61,8 @@ function positionOf(tree, n, zf, withJitter = true, lanes = null) {
 }
 
 // One band per direction, top to bottom in the order the user listed them.
-export const LANE_GAP = 150
+export const LANE_GAP = 220
+export const LANE_IN = 0.38 // how much of the upside scale a band uses
 export function directionLanes(tree) {
   const k = tree.directions?.length ?? 0
   if (!k) return null
@@ -69,7 +70,7 @@ export function directionLanes(tree) {
   return {
     k,
     mid,
-    y: (n) => (n.direction == null ? 0 : mid(n.direction) + Y(n.state.wealth) * 0.38),
+    y: (n) => (n.direction == null ? 0 : mid(n.direction) + Y(n.state.wealth) * LANE_IN),
   }
 }
 
@@ -144,6 +145,7 @@ export function buildTreeView({ tree, ids, focus, selected, zMode, mode }) {
   chain(anc, PATH, 1.4)
 
   // In Cone view the same bundles are drawn as small dots, so there is something to click.
+  let yScale = 1
   if (mode === 'strands' || mode === 'cone') {
     const cone = mode === 'cone'
     const base = tree.nodes[focus].p
@@ -177,6 +179,7 @@ export function buildTreeView({ tree, ids, focus, selected, zMode, mode }) {
         color: dim(ARCHETYPES[b.archetype].color, bright), val: cone ? 0.8 + share * 12 : 1 + share * 26, bright,
       })
     }
+    if (!cone) yScale = spreadHeight(nodes, lanes)
     if (!cone) declutter(nodes)
     // Labels for the strands at the horizon: nudge apart any that would overlap (within each band).
     const allEnds = [...nodes.values()].filter((nd) => nd.kind === 'bundle' && nd.b.depth === tree.steps.length - 1)
@@ -217,7 +220,25 @@ export function buildTreeView({ tree, ids, focus, selected, zMode, mode }) {
 
   if (mode === 'strands') spreadDepth(tree, nodes)
   addLaneLabels(tree, nodes, lanes, ids)
-  return { nodes: [...nodes.values()], links }
+  return { nodes: [...nodes.values()], links, yScale }
+}
+
+// Upside is a log scale built for the widest swings, so a typical map uses only
+// a sliver of the height and the strands fan out of Now like a closed fan. Stretch
+// it (around each direction's band, or around Now) so the strands reach most of
+// the height; the axis ticks are drawn with the same stretch, so they stay true.
+function spreadHeight(nodes, lanes) {
+  const base = (nd) => (lanes && nd.n?.direction != null ? lanes.mid(nd.n.direction) : lanes && nd.b?.direction != null ? lanes.mid(nd.b.direction) : 0)
+  const bundles = [...nodes.values()].filter((nd) => nd.kind === 'bundle')
+  const maxDev = Math.max(1, ...bundles.map((nd) => Math.abs(nd.y - base(nd))))
+  const target = lanes ? LANE_GAP * 0.42 : 165
+  const k = clamp(target / maxDev, 1, 3.5)
+  for (const nd of nodes.values()) {
+    if (nd.kind !== 'bundle' && nd.kind !== 'reality') continue
+    const b = base(nd)
+    nd.y = b + (nd.y - b) * k
+  }
+  return k
 }
 
 // Strands at the same moment (and in the same direction's band) whose balls would
@@ -237,7 +258,7 @@ function declutter(nodes) {
     const mean = list.reduce((a, nd) => a + nd.y, 0) / list.length
     const r = (nd) => REL * Math.cbrt(nd.val)
     for (let i = 1; i < list.length; i++) {
-      const min = list[i - 1].y + r(list[i - 1]) + r(list[i]) + 7
+      const min = list[i - 1].y + r(list[i - 1]) + r(list[i]) + 10
       if (list[i].y < min) list[i].y = min
     }
     const shift = mean - list.reduce((a, nd) => a + nd.y, 0) / list.length

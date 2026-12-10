@@ -45,6 +45,8 @@ import {
   buildTreeView,
   coneObject,
   directionLanes,
+  LANE_GAP,
+  LANE_IN,
   coneStats,
   dim,
   webNeighbourhood,
@@ -497,8 +499,10 @@ export default function App() {
       group.add(s)
     }
     const lanes = view === 'cone' ? null : directionLanes(tree)
-    const yOf = (w, i) => (lanes ? lanes.mid(i) + Y(w) * 0.38 : Y(w))
-    const y0 = lanes ? lanes.mid(lanes.k - 1) + Y(0.025) * 0.38 - 8 : Y(0.025) - 8
+    // Strands stretch the upside scale to fill the height; the ticks stretch with it.
+    const ys = treeData?.yScale ?? 1
+    const yOf = (w, i) => (lanes ? lanes.mid(i) + Y(w) * LANE_IN * ys : Y(w) * ys)
+    const y0 = lanes ? lanes.mid(lanes.k - 1) + Y(0.025) * LANE_IN * ys - 8 : Y(0.025) * ys - 8
     const z0 = -120
     const x0 = X(0, 1) - 14
     const V = (x, y, z) => new THREE.Vector3(x, y, z)
@@ -517,7 +521,7 @@ export default function App() {
         label(txt, V(x0 - 10, yOf(w, i), z0), 4)
       })
       if (lanes) {
-        const top = lanes.mid(i) + Y(150) * 0.38 + 6
+        const top = lanes.mid(i) + LANE_GAP / 2
         const ln = new THREE.Line(
           new THREE.BufferGeometry().setFromPoints([V(x0, top, z0), V(X(h, h) + 20, top, z0)]),
           new THREE.LineBasicMaterial({ color: 0x262e44, transparent: true, opacity: 0.6 })
@@ -531,7 +535,7 @@ export default function App() {
     const scene = fg.scene()
     scene.add(group)
     return () => scene.remove(group)
-  }, [zMode, view, tree, metric])
+  }, [zMode, view, tree, metric, treeData?.yScale])
 
   // ---------- actions ----------
 
@@ -1046,6 +1050,14 @@ export default function App() {
                 ))}
               </select>
             </label>
+            <div className="chip seg" role="group" aria-label="Realities on the map" title="How many realities to grow and draw. Fewer is easier to read; 1,000 shows the full spread.">
+              Realities:
+              {REALITY_COUNTS.map((c) => (
+                <button key={c} className={(scenario.count ?? 1000) === c ? 'on' : ''} disabled={Boolean(editingFork)} onClick={() => setScenario((sc) => ({ ...sc, count: c }))}>
+                  {c.toLocaleString()}
+                </button>
+              ))}
+            </div>
             {DEPTH_VIEWS.includes(view) && (
               <label className="chip select" title="What the depth axis shows">
                 Depth:

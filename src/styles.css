@@ -299,3 +299,10 @@ input.text.inline { padding: 3px 6px; font-size: 12px; }
 .dir-chips button { white-space: nowrap; flex: none; }
 .dir-chips button span { max-width: 150px; overflow: hidden; text-overflow: ellipsis; }
 .note.warn { color: #ffcf7a; }
+
+/* Realities toggle in the top bar: 10 / 100 / 1,000 */
+.chip.seg { display: inline-flex; align-items: center; gap: 2px; padding-right: 4px; }
+.chip.seg button { background: transparent; border: 0; color: inherit; font: inherit; padding: 3px 9px; border-radius: 999px; cursor: pointer; }
+.chip.seg button:hover:not(.on):not(:disabled) { background: rgba(255, 255, 255, 0.08); }
+.chip.seg button.on { background: #ffc53d; color: #1a1406; font-weight: 650; }
+.chip.seg button:disabled { opacity: 0.4; cursor: not-allowed; }
