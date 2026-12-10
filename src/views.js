@@ -204,8 +204,23 @@ export function buildTreeView({ tree, ids, focus, selected, zMode, mode }) {
   own.forEach((id) => addReality(id, 1, 2.5))
   if (own.length) chain([anc.at(-1), ...own], PATH, 1.6)
 
+  if (mode === 'strands') spreadDepth(tree, nodes)
   addLaneLabels(tree, nodes, lanes, ids)
   return { nodes: [...nodes.values()], links }
+}
+
+// Bundling averages similar realities together, which pulls every strand towards
+// the middle of the depth axis: from the side they all collapse into one flat fan.
+// Stretch depth (it has no tick marks to keep true) so the strands use about as
+// much room front to back as they do from Now to the horizon.
+const DEPTH_REACH = 110
+function spreadDepth(tree, nodes) {
+  const root = nodes.get(tree.rootId)
+  const z0 = root ? root.z : 0
+  const all = [...nodes.values()].filter((nd) => nd.kind === 'bundle' || nd.kind === 'reality')
+  const maxDev = Math.max(1, ...all.filter((nd) => nd.kind === 'bundle').map((nd) => Math.abs(nd.z - z0)))
+  const k = clamp(DEPTH_REACH / maxDev, 1, 5)
+  for (const nd of all) nd.z = z0 + (nd.z - z0) * k
 }
 
 // A name tag at the start of each direction's band; clicking it selects that direction.

@@ -219,6 +219,9 @@ export function buildHex({ tree, ids, focus, selected, metric }) {
 
 const RATIO = 0.47 // each level is this much smaller than the one above
 const FAN = (4 * Math.PI) / 3 // 240°: a hexagon's worth of directions, minus the way back
+// The same fan again in depth, so from the side it branches like a tree instead
+// of lying on one flat sheet. The front view is unchanged.
+const TILT = (55 * Math.PI) / 180
 
 export function buildFractal({ tree, ids, focus, selected }) {
   const { inside, leaves } = scopeOf(tree, ids, focus)
@@ -267,7 +270,7 @@ export function buildFractal({ tree, ids, focus, selected }) {
   const links = []
   const shells = []
   const L0 = 115
-  const place = (id, x, y, dir, len) => {
+  const place = (id, x, y, z, dir, len) => {
     const n = tree.nodes[id]
     const lvl = n.depth - f.depth
     const rel = Math.sqrt(n.p / maxP[n.depth])
@@ -276,12 +279,12 @@ export function buildFractal({ tree, ids, focus, selected }) {
     const bright = isFocus || on ? 1 : 0.1 + 0.9 * rel
     const shrink = Math.pow(0.66, Math.max(0, lvl - 1))
     nodes.push({
-      id, kind: 'reality', n, x, y, z: -lvl * 5,
+      id, kind: 'reality', n, x, y, z,
       color: on && !isFocus ? PATH : dim(colorOf(n), bright), bright,
       val: isFocus ? 4 : on ? 2.6 : Math.max(0.12, (0.4 + 3 * rel) * shrink),
       hinge: tips.has(id) ? { label: tree.labels[n.depth] } : null, hingeWord: 'Tipping point',
     })
-    if (lvl >= 1 && lvl <= 2) shells.push({ x, y, z: -lvl * 5, r: len * 0.92, lvl, tip: tips.has(id) })
+    if (lvl >= 1 && lvl <= 2) shells.push({ x, y, z, r: len * 0.92, lvl, tip: tips.has(id) })
     // The same rule at every scale: fan the futures across 240°, pointing away from where we came from.
     const kids = n.children
       .filter((c) => set.has(c))
@@ -291,6 +294,9 @@ export function buildFractal({ tree, ids, focus, selected }) {
       const a = isFocus ? Math.PI / 2 + (i / k) * Math.PI * 2 : k === 1 ? dir : dir - FAN / 2 + (FAN * (i + 0.5)) / k
       const cx = x + len * Math.cos(a)
       const cy = y + len * Math.sin(a)
+      // Fan in depth too, flipping the order each level so branches weave rather than drift one way.
+      const t = k === 1 ? 0 : -1 + (2 * (i + 0.5)) / k
+      const cz = z + len * 0.9 * Math.sin(TILT * (lvl % 2 ? -t : t))
       const cn = tree.nodes[c]
       const crel = Math.sqrt(cn.p / maxP[cn.depth])
       const path = on && sel.has(c)
@@ -299,10 +305,10 @@ export function buildFractal({ tree, ids, focus, selected }) {
         color: path ? PATH : dim(colorOf(cn), (0.1 + 0.9 * crel) * 0.85),
         width: path ? 1.5 : Math.max(0.06, (0.15 + 2.2 * crel * crel) * Math.pow(0.7, lvl)),
       })
-      place(c, cx, cy, a, len * RATIO)
+      place(c, cx, cy, cz, a, len * RATIO)
     })
   }
-  place(focus, 0, 0, Math.PI / 2, L0)
+  place(focus, 0, 0, 0, Math.PI / 2, L0)
 
   // Faint hexagons around the first two levels: the space each branch's whole future fits inside.
   const decor = () => {
