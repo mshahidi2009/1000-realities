@@ -156,7 +156,11 @@ export function buildBraid({ tree, ids, focus, traj }) {
     }
     return out
   }
-  const cutsAt = times.map((_, i) => segmentsAt(i))
+  // A column every few fine steps: enough to see channels split and merge,
+  // few enough that the river reads as streams rather than a string of beads.
+  const COL = 3
+  const cols = times.map((_, i) => i).filter((i) => i % COL === 0 || i === NT - 1)
+  const cutsAt = times.map((_, i) => (cols.includes(i) ? segmentsAt(i) : []))
   const segOf = (i, y) => {
     let k = 0
     while (k < cutsAt[i].length && y > cutsAt[i][k]) k++
@@ -166,7 +170,7 @@ export function buildBraid({ tree, ids, focus, traj }) {
   const flows = new Map()
   for (const r of runs) {
     let prev = null
-    for (let i = 0; i < NT; i++) {
+    for (const i of cols) {
       const key = `${i}:${segOf(i, Y(r.w[i]))}`
       const c = chan.get(key) ?? { i, n: 0, sy: 0, sf: 0, ends: {} }
       c.n += 1
@@ -194,7 +198,7 @@ export function buildBraid({ tree, ids, focus, traj }) {
     }
     return best?.id ?? focus
   }
-  const minRuns = Math.max(2, runs.length * 0.004)
+  const minRuns = Math.max(3, runs.length * 0.008)
   const nodes = []
   for (const [key, c] of chan) {
     if (c.n < minRuns && c.i !== 0) continue
@@ -202,11 +206,49 @@ export function buildBraid({ tree, ids, focus, traj }) {
     const a = dominant(c)
     const y = c.sy / c.n
     nodes.push({
-      id: `br:${key}`, kind: 'channel', x: X(times[c.i], h), y, z: (c.sf / c.n) * 0.35,
-      val: 0.3 + 14 * (c.n / runs.length), color: dim(ARCHETYPES[a].color, 0.15 + 0.85 * rel), bright: rel,
+      id: `br:${key}`, kind: 'channel', x: X(times[c.i], h), y, z: (c.sf / c.n) * 0.8,
+      val: 0.25 + 5 * (c.n / runs.length), color: dim(ARCHETYPES[a].color, 0.25 + 0.75 * rel), bright: rel,
       share: c.n / runs.length, when: times[c.i], archetype: a, pick: nearestReality(times[c.i], y),
     })
   }
+  // Fill the height: upside is a log scale built for the widest swings, so the
+  // river would otherwise run in a thin band. Then keep channels in the same
+  // column from touching.
+  const maxDev = Math.max(1, ...nodes.map((nd) => Math.abs(nd.y)))
+  const ks = Math.min(3.5, Math.max(1, 165 / maxDev))
+  for (const nd of nodes) nd.y *= ks
+  const byCol = new Map()
+  for (const nd of nodes) byCol.set(nd.x, [...(byCol.get(nd.x) ?? []), nd])
+  for (const list of byCol.values()) {
+    list.sort((p, q) => p.y - q.y)
+    const mean = list.reduce((a, nd) => a + nd.y, 0) / list.length
+    for (let i = 1; i < list.length; i++) list[i].y = Math.max(list[i].y, list[i - 1].y + 9)
+    const shift = mean - list.reduce((a, nd) => a + nd.y, 0) / list.length
+    for (const nd of list) nd.y += shift
+  }
+  // Where the streams end up, named at the right-hand end like Strands.
+  const lastX = X(times[NT - 1], h)
+  const ends = new Map()
+  for (const nd of byCol.get(lastX) ?? []) {
+    const e = ends.get(nd.archetype) ?? { share: 0, sy: 0, top: nd }
+    e.share += nd.share
+    e.sy += nd.y * nd.share
+    if (nd.share > e.top.share) e.top = nd
+    ends.set(nd.archetype, e)
+  }
+  let lastY = Infinity
+  ;[...ends.entries()]
+    .map(([a, e]) => ({ a, e, y: e.sy / e.share }))
+    .sort((p, q) => q.y - p.y)
+    .forEach(({ a, e, y }) => {
+      const yy = Math.min(y, lastY - 12)
+      lastY = yy
+      nodes.push({
+        id: `brEnd:${a}`, kind: 'combLabel', archetype: a, label: `${ARCHETYPES[a].name} · ${Math.round(e.share * 100)}%`,
+        x: lastX + 34, y: yy, z: e.top.z, val: 0.01, color: '#0b0f1a', pick: e.top.pick,
+      })
+    })
+  const bottom = Math.min(...nodes.map((nd) => nd.y)) - 16
   const keep = new Set(nodes.map((n) => n.id))
   const links = []
   for (const [k, count] of flows) {
@@ -217,21 +259,15 @@ export function buildBraid({ tree, ids, focus, traj }) {
     const tc = chan.get(t)
     links.push({
       source: `br:${s}`, target: `br:${t}`, kind: 'braid',
-      color: dim(ARCHETYPES[dominant(tc)].color, 0.2 + 0.8 * Math.sqrt(share * 3)), width: 0.25 + 13 * share,
+      color: dim(ARCHETYPES[dominant(tc)].color, 0.25 + 0.75 * Math.sqrt(share * 3)), width: 0.3 + 11 * share,
     })
   }
   const decor = () => {
     const g = new THREE.Group()
-    // A sample of individual runs as faint threads under the channels.
-    const sample = runs.filter((_, k) => k % Math.max(1, Math.floor(runs.length / 140)) === 0)
-    for (const r of sample) {
-      const pts = []
-      for (let i = 0; i < NT; i++) pts.push(new THREE.Vector3(X(times[i], h), Y(r.w[i]), FZ(r.f[i]) * 0.35 - 6))
-      g.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: dim(ARCHETYPES[r.end].color, 0.35), transparent: true, opacity: 0.35 })))
-    }
+    // Just the time marks along the bottom: the streams themselves carry the story.
     tree.steps.forEach((t, d) => {
       if (t < times[0] - 1e-9) return
-      g.add(sprite(tree.labels[d], 4.2, '#7f8aa3', new THREE.Vector3(X(t, h), Y(0.025) - 8, 0)))
+      g.add(sprite(tree.labels[d], 4.2, '#7f8aa3', new THREE.Vector3(X(t, h), bottom, 0)))
     })
     return g
   }

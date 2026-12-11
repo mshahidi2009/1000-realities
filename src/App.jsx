@@ -235,7 +235,7 @@ export default function App() {
     // viewing angle fit first, then swing the camera round to that angle.
     const fg = fgRef.current
     // Strands carry their names to the right of the horizon, so leave room for them.
-    const pad = view === 'cone' ? 45 : view === 'strands' ? 150 : 30
+    const pad = view === 'cone' ? 45 : view === 'strands' ? 150 : view === 'braid' ? 70 : 30
     const cam = treeData?.camera
     if (!fg) return
     // The fit measures objects where they were last drawn; bring every one up to date
@@ -1189,7 +1189,7 @@ export default function App() {
                   : view === 'coral'
                   ? 'Branches stay bundled when little changes · ⚡ hinges are where the odds snap · dark red tips are dead ends · click any reality'
                   : view === 'braid'
-                    ? 'Each faint thread is one fine-grained run · thick channels are where runs keep merging back to · click a channel'
+                    ? 'Each stream is a crowd of runs moving together · it splits when their luck diverges and merges when it converges · thicker = more runs · click a stream'
                     : view === 'hourglass'
                       ? 'Drivers above, Now at the waist, futures below · near the axis = likely, rim = disruption · angle = theme · hover an ending to trace it, click a first move to pivot'
                       : view === 'strands'
