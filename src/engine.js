@@ -220,6 +220,7 @@ function drift(s, v, dt, t) {
   // Trap: maxed speed on low energy blooms bright early...
   if (v.speed > 0.7 && v.energy < 0.4 && t <= 1) g += 0.18
   s.wealth *= Math.exp(g * dt)
+  adversity(s, v, t - dt, t)
 
   // Stress, energy and fulfilment drift toward a baseline your variables set.
   const stressBase = 22 + v.speed * 25 + v.risk * 10 + (1 - v.runway) * 10 + (1 - v.energy) * 15 - v.social * 10
@@ -280,7 +281,58 @@ export function archetypeOf(s, t) {
 // An event whose lever nothing in the scenario drives cannot happen.
 function eventWeights(v, s, t) {
   const off = v.__off ?? []
-  return EVENTS.map((e) => ({ e, w: e.needs?.some((k) => off.includes(k)) ? 0 : Math.max(0, e.w(v, s, t)) })).filter((x) => x.w > 0.001)
+  const boost = riskBoost(v, t)
+  return EVENTS.map((e) => {
+    const w = e.needs?.some((k) => off.includes(k)) ? 0 : Math.max(0, e.w(v, s, t))
+    return { e, w: boost && HARM.has(e.id) ? w * (1 + 1.6 * boost) : w }
+  }).filter((x) => x.w > 0.001)
+}
+
+// ---------- adversarial events ----------
+// Things already going wrong when the map starts, which the user names: a delay
+// slows progress, a blocker stops it and drains the buffer, a risk makes the
+// harmful events more likely. Each lasts a while (until, in years) and hits as
+// hard as its severity (0..1). They ride along in the levers as __adv, so every
+// simulation (tree, odds, river, mind map) feels them.
+export const ADVERSITY_KINDS = {
+  delay: { name: 'Delay', text: 'Progress is slower than planned while this lasts.' },
+  blocker: { name: 'Blocker', text: 'Progress stalls and the buffer drains until it clears.' },
+  risk: { name: 'Risk', text: 'While it hangs over you, the harmful events become more likely.' },
+}
+const HARM = new Set(['priceWar', 'copycat', 'incumbent', 'platform', 'compliance', 'obsolete', 'capitalDry', 'health', 'keyLoss', 'moonLoss', 'squeeze'])
+
+// How much more likely harm is at time t. A risk lingers a little after its window.
+function riskBoost(v, t) {
+  let b = 0
+  for (const a of v.__adv ?? []) if (a.kind === 'risk' && t <= a.until + 0.25) b += a.sev
+  return b
+}
+
+// The cost of the delays and blockers that overlap (t0, t1].
+function adversity(s, v, t0, t1) {
+  for (const a of v.__adv ?? []) {
+    const o = Math.max(0, Math.min(t1, a.until) - Math.max(t0, 0))
+    if (!o) continue
+    if (a.kind === 'delay') {
+      s.wealth *= Math.exp(-0.18 * a.sev * o)
+      s.stress += 8 * a.sev * o
+      s.fulfil -= 4 * a.sev * o
+    } else if (a.kind === 'blocker') {
+      s.wealth *= Math.exp(-0.4 * a.sev * o)
+      s.runway -= 6 * a.sev * o
+      s.stress += 16 * a.sev * o
+      s.energy -= 8 * a.sev * o
+    }
+  }
+}
+
+// Story notes for a step: the adversarial events at the start, and when they ease.
+function adversityNotes(v, t0, t1, note) {
+  for (const a of v.__adv ?? []) {
+    const k = ADVERSITY_KINDS[a.kind] ?? ADVERSITY_KINDS.delay
+    if (t0 === 0) note(`${k.name}: ${a.label || 'an adversarial event'}`, k.text)
+    else if (a.until > t0 && a.until <= t1) note(`${a.label || k.name} eases`, 'What was holding things back has run its course.')
+  }
 }
 
 // Pick n different events, weighted, without replacement. Also returns the
@@ -383,6 +435,7 @@ export function grow(vars, seed, forks = {}, horizon = HORIZON.def, words = {}, 
         const childNotes = []
         const note = (label, text) => childNotes.push({ label: words.notes?.[label] ?? label, text })
         drift(s, dv, dt, t)
+        adversityNotes(dv, STEPS[depth], t, note)
         rules(s, dv, t, cr, note)
         for (const m of due(milestones, STEPS[depth], t)) applyMilestone(s, m, t, note)
         settle(s)
@@ -409,6 +462,7 @@ export function grow(vars, seed, forks = {}, horizon = HORIZON.def, words = {}, 
       const childNotes = []
       const note = (label, text) => childNotes.push({ label: words.notes?.[label] ?? label, text })
       drift(s, v, dt, t)
+      adversityNotes(v, STEPS[depth], t, note)
       e.apply(s, v, cr, note)
       rules(s, v, t, cr, note)
       for (const m of due(milestones, STEPS[depth], t)) applyMilestone(s, m, t, note)

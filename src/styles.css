@@ -306,3 +306,14 @@ input.text.inline { padding: 3px 6px; font-size: 12px; }
 .chip.seg button:hover:not(.on):not(:disabled) { background: rgba(255, 255, 255, 0.08); }
 .chip.seg button.on { background: #ffc53d; color: #1a1406; font-weight: 650; }
 .chip.seg button:disabled { opacity: 0.4; cursor: not-allowed; }
+
+/* Adversarial events in the scenario section */
+.adversity { margin-top: 12px; display: flex; flex-direction: column; gap: 6px; }
+.adv-row { border: 1px solid #3a2730; border-left: 3px solid #fb7185; border-radius: 0 8px 8px 0; padding: 8px 9px; background: rgba(251, 113, 133, 0.04); }
+.adv-row .dir-top i { background: #fb7185; }
+.adv-kinds { display: flex; gap: 4px; margin: 2px 0 6px; }
+.adv-kinds button { flex: 1; padding: 3px 0; border-radius: 6px; font-size: 12px; background: #121828; border: 1px solid #262e44; color: #aab3c5; cursor: pointer; }
+.adv-kinds button.on { background: #fb7185; border-color: #fb7185; color: #1f0a10; font-weight: 650; }
+.adversity .presets { margin-top: 2px; }
+.adv-row input[type='range'] { accent-color: #fb7185; }
+.adv-row input.text:focus { border-color: #fb7185; }

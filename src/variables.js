@@ -426,7 +426,15 @@ export const EFFECTS = [
 ]
 const EFFECT_DRIVES = Object.fromEntries(EFFECTS.map(([id, , d]) => [id, d]))
 
-export const defaultScenario = () => ({ type: 'business', name: '', custom: { vars: {}, events: {} }, off: {}, extra: [], directions: [], count: 1000 })
+export const defaultScenario = () => ({ type: 'business', name: '', custom: { vars: {}, events: {} }, off: {}, extra: [], directions: [], adversity: [], count: 1000 })
+
+// Adversarial events: recent things causing delays, blockers or risks.
+export const MAX_ADVERSITY = 6
+export const ADVERSITY_MONTHS = [1, 3, 6, 12, 24]
+export const newAdversity = (label = '') => ({ id: `a${Date.now().toString(36)}${Math.floor(Math.random() * 1e4)}`, label, kind: 'delay', sev: 50, months: 6 })
+// The engine's form: severity 0..1, and how long it lasts in years.
+export const adversityLevers = (list = []) =>
+  list.filter((a) => a.label.trim()).map((a) => ({ label: a.label.trim(), kind: a.kind, sev: (a.sev ?? 50) / 100, until: (a.months ?? 6) / 12 }))
 
 // ---------- directions the user is weighing ----------
 // Each direction is a first branch of the tree. Its traits shift the levers

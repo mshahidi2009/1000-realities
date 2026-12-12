@@ -8,6 +8,7 @@ import {
   ARCHETYPE_ORDER,
   EVENTS,
   HORIZON,
+  ADVERSITY_KINDS,
   MILESTONE_KINDS,
   bottleneckEffects,
   trajectories,
@@ -24,6 +25,10 @@ import {
 import {
   DIRECTION_TRAITS,
   DIR_COLORS,
+  ADVERSITY_MONTHS,
+  MAX_ADVERSITY,
+  adversityLevers,
+  newAdversity,
   EFFECTS,
   MAX_DIRECTIONS,
   SCENARIO_TYPES,
@@ -203,7 +208,9 @@ export default function App() {
 
   // The simulation runs on levers; each scenario's own variables drive them.
   const tree = useMemo(() => {
-    const lev = (vals) => toLevers(words, valuesFor(words, vals))
+    // Adversarial events ride along in every set of levers, so every branch and what-if feels them.
+    const adv = adversityLevers(scenario.adversity)
+    const lev = (vals) => ({ ...toLevers(words, valuesFor(words, vals)), __adv: adv })
     const forkLevers = Object.fromEntries(Object.entries(committed.forks).map(([id, f]) => [id, lev(f)]))
     const base = lev(committed.vars)
     // The directions the user is weighing: each is a first branch with its own levers.
@@ -211,7 +218,7 @@ export default function App() {
       .filter((d) => d.label.trim())
       .map((d) => ({ label: d.label.trim(), weight: d.lean ?? 50, levers: directionLevers(base, d.traits) }))
     return grow(base, seed, forkLevers, committed.horizon, words, milestones, { count: scenario.count ?? 1000, directions })
-  }, [committed, seed, words, milestones, scenario.directions, scenario.count])
+  }, [committed, seed, words, milestones, scenario.directions, scenario.count, scenario.adversity])
 
   // The variables as root drivers for the hourglass, in their section colours.
   const drivers = useMemo(() => {
@@ -1261,6 +1268,68 @@ export default function App() {
 // ---------- left: the variables ----------
 
 // The directions the user is weighing. Each one becomes a first branch of the tree.
+// Recent events already causing delays, blockers or risks. Each one hits every
+// reality from Now: how hard, and for how long, is the user's call.
+function Adversity({ scenario, onScenario }) {
+  const list = scenario.adversity ?? []
+  const set = (id, patch) => onScenario((sc) => ({ ...sc, adversity: (sc.adversity ?? []).map((a) => (a.id === id ? { ...a, ...patch } : a)) }))
+  const remove = (id) => onScenario((sc) => ({ ...sc, adversity: (sc.adversity ?? []).filter((a) => a.id !== id) }))
+  const add = () => onScenario((sc) => ({ ...sc, adversity: [...(sc.adversity ?? []), newAdversity()].slice(0, MAX_ADVERSITY) }))
+  const hard = (x) => (x < 25 ? 'A nuisance' : x < 50 ? 'Noticeable' : x < 75 ? 'Serious' : 'Severe')
+  return (
+    <div className="adversity">
+      <small className="sc-sub">Adversarial events</small>
+      <small className="note">Recent events causing delays, blockers or risks. They hit every reality from Now.</small>
+      {list.map((a, i) => (
+        <div className="adv-row" key={a.id}>
+          <div className="dir-top">
+            <i />
+            <input
+              className="text"
+              type="text"
+              value={a.label}
+              placeholder="e.g. Visa paperwork stuck, a key client paused"
+              aria-label={`Adversarial event ${i + 1}`}
+              onChange={(e) => set(a.id, { label: e.target.value })}
+            />
+            <button className="icon" title="Remove this event" onClick={() => remove(a.id)}>
+              ×
+            </button>
+          </div>
+          <div className="adv-kinds" role="group" aria-label="What it does">
+            {Object.entries(ADVERSITY_KINDS).map(([k, d]) => (
+              <button key={k} className={a.kind === k ? 'on' : ''} title={d.text} onClick={() => set(a.id, { kind: k })}>
+                {d.name}
+              </button>
+            ))}
+          </div>
+          <div className="var-head">
+            <label>How hard it hits</label>
+            <output>{hard(a.sev ?? 50)}</output>
+          </div>
+          <input type="range" min={0} max={100} step={1} value={a.sev ?? 50} onChange={(e) => set(a.id, { sev: Number(e.target.value) })} aria-label={`How hard ${a.label || 'this event'} hits`} />
+          <div className="var-head">
+            <label>{a.kind === 'risk' ? 'How long it hangs over you' : 'How long it lasts'}</label>
+          </div>
+          <div className="presets" role="group" aria-label="How long it lasts">
+            {ADVERSITY_MONTHS.map((m) => (
+              <button key={m} className={(a.months ?? 6) === m ? 'on' : ''} onClick={() => set(a.id, { months: m })}>
+                {m < 12 ? `${m}mo` : `${m / 12}y`}
+              </button>
+            ))}
+          </div>
+        </div>
+      ))}
+      {list.length < MAX_ADVERSITY && (
+        <button className="chip add-dir" onClick={add}>
+          + Add an adversarial event
+        </button>
+      )}
+      {list.some((a) => !a.label.trim()) && <small className="note">Name an event to include it in the realities.</small>}
+    </div>
+  )
+}
+
 function Directions({ scenario, onScenario }) {
   const list = scenario.directions ?? []
   const [open, setOpen] = useState(null)
@@ -1440,6 +1509,7 @@ function VariablesPanel({ values, onChange, groups, words, scenario, onScenario,
             onChange={(e) => onScenario((sc) => ({ ...sc, name: e.target.value }))}
           />
           <Directions scenario={scenario} onScenario={onScenario} />
+          <Adversity scenario={scenario} onScenario={onScenario} />
           <small className="sc-sub">What kind of decision is it?</small>
           <div className="pills sc-types" role="group" aria-label="Scenario type">
             {SCENARIO_TYPES.map((t) => (
