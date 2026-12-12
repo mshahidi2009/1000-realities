@@ -44,7 +44,8 @@ export function branchPlan(target, steps = STEP_FRACTIONS.length - 1, first = 0)
   const walk = (prefix, min) => {
     if (prefix.length === free) {
       const prod = prefix.reduce((a, b) => a * b, 1)
-      const score = Math.abs(Math.log(prod / goal)) + 0.03 * (Math.max(...prefix, 1) - Math.min(...prefix, 1))
+      // Closest count first; then the gentlest branching; then, on a tie, the fewest steps that do not split at all.
+      const score = Math.abs(Math.log(prod / goal)) + 0.03 * (Math.max(...prefix, 1) - Math.min(...prefix, 1)) + 0.001 * prefix.filter((b) => b === 1).length
       if (!best || score < best.score) best = { score, plan: prefix }
       return
     }
@@ -54,6 +55,10 @@ export function branchPlan(target, steps = STEP_FRACTIONS.length - 1, first = 0)
   return first ? [first, ...best.plan] : best.plan
 }
 export const REALITY_COUNTS = [10, 100, 1000]
+// A custom count: any whole number in this range. Past SLOW_COUNT the 3D map can stutter.
+export const COUNT_RANGE = { min: 2, max: 3000 }
+export const SLOW_COUNT = 1500
+export const clampCount = (x) => Math.max(COUNT_RANGE.min, Math.min(COUNT_RANGE.max, Math.round(Number(x) || 0)))
 
 export const ARCHETYPES = {
   origin: { name: 'Now', color: '#e8ecf5', reflection: 'Every branch starts from the same point. Only the choices differ.' },

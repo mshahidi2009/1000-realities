@@ -325,3 +325,9 @@ input.text.inline { padding: 3px 6px; font-size: 12px; }
 .sc-guess b { color: #e6e9f0; font-weight: 600; }
 .sc-guess .chip { font-size: 11.5px; padding: 3px 10px; }
 .scenario .sc-actions { margin: 8px 0 2px; }
+
+/* Custom reality count */
+.count .presets button { flex: 1; }
+.count-custom { display: flex; gap: 6px; margin-top: 6px; }
+.count-custom input { flex: 1; min-width: 0; }
+.count-custom .chip { padding: 4px 14px; }

@@ -16,6 +16,9 @@ import {
   timeLabel,
   causalWeb,
   REALITY_COUNTS,
+  COUNT_RANGE,
+  SLOW_COUNT,
+  clampCount,
   grow,
   outcomes,
   pathTo,
@@ -1065,6 +1068,11 @@ export default function App() {
                   {c.toLocaleString()}
                 </button>
               ))}
+              {!REALITY_COUNTS.includes(scenario.count ?? 1000) && (
+                <button className="on" title="Your custom number. Change it under Realities on the map in the Variables panel.">
+                  {(scenario.count ?? 1000).toLocaleString()}
+                </button>
+              )}
             </div>
             {DEPTH_VIEWS.includes(view) && (
               <label className="chip select" title="What the depth axis shows">
@@ -1462,6 +1470,8 @@ function DirectionCompare({ tree, onSelect, sameTraits }) {
 
 function VariablesPanel({ values, onChange, groups, words, scenario, onScenario, realities, editingFork, onStopEditing, onHide, onReset, horizon, onHorizon, milestones, onMilestones }) {
   const [editWords, setEditWords] = useState(false)
+  // The custom reality count being typed, before Grow commits it (null when not editing).
+  const [customCount, setCustomCount] = useState(null)
   const setCustom = (kind, key, patch) =>
     onScenario((sc) => {
       const prev = sc.custom?.[kind] ?? {}
@@ -1572,13 +1582,60 @@ function VariablesPanel({ values, onChange, groups, words, scenario, onScenario,
         </div>
         <div className="presets" role="group" aria-label="How many realities">
           {REALITY_COUNTS.map((c) => (
-            <button key={c} className={(scenario.count ?? 1000) === c ? 'on' : ''} disabled={Boolean(editingFork)} onClick={() => onScenario((sc) => ({ ...sc, count: c }))}>
+            <button key={c} className={(scenario.count ?? 1000) === c && !customCount ? 'on' : ''} disabled={Boolean(editingFork)} onClick={() => { setCustomCount(null); onScenario((sc) => ({ ...sc, count: c })) }}>
               {c.toLocaleString()}
             </button>
           ))}
+          <button
+            className={customCount != null || !REALITY_COUNTS.includes(scenario.count ?? 1000) ? 'on' : ''}
+            disabled={Boolean(editingFork)}
+            title={`Any number from ${COUNT_RANGE.min} to ${COUNT_RANGE.max.toLocaleString()}`}
+            onClick={() => setCustomCount(String(scenario.count ?? 1000))}
+          >
+            Custom
+          </button>
         </div>
+        {(customCount != null || !REALITY_COUNTS.includes(scenario.count ?? 1000)) && (
+          <form
+            className="count-custom"
+            noValidate
+            onSubmit={(e) => {
+              e.preventDefault()
+              const c = clampCount(customCount ?? scenario.count)
+              setCustomCount(null)
+              onScenario((sc) => ({ ...sc, count: c }))
+            }}
+          >
+            <input
+              className="text"
+              type="number"
+              inputMode="numeric"
+              min={COUNT_RANGE.min}
+              max={COUNT_RANGE.max}
+              step={1}
+              aria-label="How many realities"
+              value={customCount ?? scenario.count ?? 1000}
+              disabled={Boolean(editingFork)}
+              onChange={(e) => setCustomCount(e.target.value)}
+              autoFocus={customCount != null}
+            />
+            <button className="chip" type="submit" disabled={Boolean(editingFork) || customCount == null}>
+              Grow
+            </button>
+          </form>
+        )}
+        {customCount != null && customCount !== '' && clampCount(customCount) !== Number(customCount) && (
+          <small className="note">
+            Pick a whole number from {COUNT_RANGE.min} to {COUNT_RANGE.max.toLocaleString()}. Grow uses {clampCount(customCount).toLocaleString()}.
+          </small>
+        )}
         {realities !== (scenario.count ?? 1000) && (
-          <small className="note">The tree branches a whole number of ways at each step, so it lands as close as it can.</small>
+          <small className="note">
+            You asked for {(scenario.count ?? 1000).toLocaleString()}; it lands at {realities.toLocaleString()}. The tree branches a whole number of ways at each step, so it gets as close as it can.
+          </small>
+        )}
+        {(scenario.count ?? 1000) > SLOW_COUNT && (
+          <small className="note">Above {SLOW_COUNT.toLocaleString()} the map may feel slower to turn. The odds barely change past 1,000.</small>
         )}
       </section>
       <section className="horizon" title="How far ahead to look. The tree always has five steps after Now; a longer horizon spaces them further apart.">
