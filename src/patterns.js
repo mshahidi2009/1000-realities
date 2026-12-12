@@ -19,6 +19,10 @@ import { dim } from './views.js'
 const colorOf = (n) => ARCHETYPES[n.archetype].color
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x))
 const PATH = '#ffffff'
+// Fractal's selected route: a soft blue-white just over the glow threshold, so the
+// route stays lit and easy to follow without flaring over the branches around it.
+const SOFT_PATH = '#6f9bd6'
+const SOFT_END = '#b9c6dc'
 
 function sprite(text, h, color, at) {
   const s = new SpriteText(text)
@@ -280,8 +284,8 @@ export function buildFractal({ tree, ids, focus, selected }) {
     const shrink = Math.pow(0.66, Math.max(0, lvl - 1))
     nodes.push({
       id, kind: 'reality', n, x, y, z,
-      color: on && !isFocus ? PATH : dim(colorOf(n), bright), bright,
-      val: isFocus ? 4 : on ? 2.6 : Math.max(0.12, (0.4 + 3 * rel) * shrink),
+      color: on && !isFocus ? (id === selected ? SOFT_END : SOFT_PATH) : dim(colorOf(n), bright), bright,
+      val: isFocus ? 4 : id === selected ? 2 : on ? 1.6 : Math.max(0.12, (0.4 + 3 * rel) * shrink),
       hinge: tips.has(id) ? { label: tree.labels[n.depth] } : null, hingeWord: 'Tipping point',
     })
     if (lvl >= 1 && lvl <= 2) shells.push({ x, y, z, r: len * 0.92, lvl, tip: tips.has(id) })
@@ -302,8 +306,8 @@ export function buildFractal({ tree, ids, focus, selected }) {
       const path = on && sel.has(c)
       links.push({
         source: id, target: c, kind: 'reality',
-        color: path ? PATH : dim(colorOf(cn), (0.1 + 0.9 * crel) * 0.85),
-        width: path ? 1.5 : Math.max(0.06, (0.15 + 2.2 * crel * crel) * Math.pow(0.7, lvl)),
+        color: path ? SOFT_PATH : dim(colorOf(cn), (0.1 + 0.9 * crel) * 0.85),
+        width: path ? 1.4 : Math.max(0.06, (0.15 + 2.2 * crel * crel) * Math.pow(0.7, lvl)),
       })
       place(c, cx, cy, cz, a, len * RATIO)
     })
