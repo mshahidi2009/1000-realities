@@ -38,6 +38,7 @@ import {
   newDirection,
   resolveWords,
   suggestDirections,
+  suggestType,
   toLevers,
   valuesFor,
 } from './variables.js'
@@ -1506,19 +1507,13 @@ function VariablesPanel({ values, onChange, groups, words, scenario, onScenario,
             type="text"
             placeholder="Name it, e.g. Go freelance next spring"
             value={scenario.name}
-            onChange={(e) => onScenario((sc) => ({ ...sc, name: e.target.value }))}
+            onChange={(e) => {
+              const name = e.target.value
+              // Until the user picks a type themselves, follow what they describe.
+              const guess = suggestType(name)
+              onScenario((sc) => ({ ...sc, name, type: !sc.typePicked && guess ? guess : sc.type }))
+            }}
           />
-          <Directions scenario={scenario} onScenario={onScenario} />
-          <Adversity scenario={scenario} onScenario={onScenario} />
-          <small className="sc-sub">What kind of decision is it?</small>
-          <div className="pills sc-types" role="group" aria-label="Scenario type">
-            {SCENARIO_TYPES.map((t) => (
-              <button key={t.id} className={scenario.type === t.id ? 'on' : ''} title={t.blurb} onClick={() => onScenario((sc) => ({ ...sc, type: t.id }))}>
-                {t.name}
-              </button>
-            ))}
-          </div>
-          <small className="note">{words.type.blurb} Each type has its own variables. Switch off any that do not apply, or add your own at the bottom.</small>
           <div className="sc-actions">
             <button className={editWords ? 'chip on' : 'chip'} onClick={() => setEditWords((x) => !x)}>
               {editWords ? '✓ Done editing words' : '✎ Use my own words'}
@@ -1530,6 +1525,44 @@ function VariablesPanel({ values, onChange, groups, words, scenario, onScenario,
             )}
           </div>
           {editWords && <small className="note">Rename any variable, its slider ends, or any event so they describe your situation.</small>}
+          <Directions scenario={scenario} onScenario={onScenario} />
+          <Adversity scenario={scenario} onScenario={onScenario} />
+          <small className="sc-sub">What kind of decision is it?</small>
+          <div className="pills sc-types" role="group" aria-label="Scenario type">
+            {SCENARIO_TYPES.map((t) => (
+              <button
+                key={t.id}
+                className={scenario.type === t.id ? 'on' : ''}
+                title={t.blurb}
+                onClick={() => onScenario((sc) => ({ ...sc, type: t.id, typePicked: true }))}
+              >
+                {t.id === 'other' && scenario.type === 'other' && scenario.typeName?.trim() ? `Other: ${scenario.typeName.trim()}` : t.name}
+              </button>
+            ))}
+          </div>
+          {scenario.type === 'other' && (
+            <input
+              className="text"
+              type="text"
+              placeholder="What kind of decision is it? (optional)"
+              aria-label="Name this kind of decision"
+              value={scenario.typeName ?? ''}
+              onChange={(e) => onScenario((sc) => ({ ...sc, typeName: e.target.value }))}
+            />
+          )}
+          {(() => {
+            const guess = suggestType(scenario.name)
+            const t = SCENARIO_TYPES.find((x) => x.id === guess)
+            return t && guess !== scenario.type ? (
+              <div className="sc-guess">
+                Sounds like <b>{t.name}</b>
+                <button className="chip" onClick={() => onScenario((sc) => ({ ...sc, type: guess, typePicked: true }))}>
+                  Switch
+                </button>
+              </div>
+            ) : null
+          })()}
+          <small className="note">{words.type.blurb} The variables below change with the type. Switch off any that do not apply, or add your own at the bottom.</small>
         </section>
       )}
       <section className="count" title="How many realities to grow and draw. Fewer is easier to read; 1,000 shows the full spread.">
@@ -1623,8 +1656,9 @@ function VariablesPanel({ values, onChange, groups, words, scenario, onScenario,
           </button>
         </section>
       )}
-      {groups.map((g) => (
-        <details key={g.id} open className="var-group" style={{ '--g': GROUP_COLORS[g.id] ?? '#b26bff' }}>
+      {groups.map((g, gi) => (
+        // Keyed by the decision type, so a new type's sections fade in one after another.
+        <details key={`${words.type.id}:${g.id}`} open className="var-group" style={{ '--g': GROUP_COLORS[g.id] ?? '#b26bff', animationDelay: `${gi * 70}ms` }}>
           <summary>
             <span>{g.title}</span>
             <small>{g.subtitle}</small>
