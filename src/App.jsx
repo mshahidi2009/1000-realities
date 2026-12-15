@@ -72,6 +72,10 @@ const LAYOUT_KEY = '1000-realities:layout:v1'
 const LEFT = { def: 300, min: 220, max: 560 }
 const RIGHT = { def: 330, min: 260, max: 620 }
 const MIN_MAP = 320
+// Phones: the panels become sheets that slide up over the map, one at a time,
+// and the map draws at most PHONE_MAX_COUNT realities to stay smooth.
+const PHONE_W = 720
+const PHONE_MAX_COUNT = 1000
 
 function loadLayout() {
   try {
@@ -179,11 +183,15 @@ export default function App() {
   const [editingFork, setEditingFork] = useState(null)
   const [sprout, setSprout] = useState({ root: 'r', depth: 0 })
   const initialLayout = useMemo(loadLayout, [])
-  const [showVars, setShowVars] = useState(initialLayout.showLeft)
-  const [showDetails, setShowDetails] = useState(initialLayout.showRight)
+  // On a phone the map comes first: both sheets start closed.
+  const [showVars, setShowVars] = useState(window.innerWidth < PHONE_W ? false : initialLayout.showLeft)
+  const [showDetails, setShowDetails] = useState(window.innerWidth < PHONE_W ? false : initialLayout.showRight)
+  const [moreOpen, setMoreOpen] = useState(false)
   const [leftW, setLeftW] = useState(initialLayout.leftW)
   const [rightW, setRightW] = useState(initialLayout.rightW)
   const [size, setSize] = useState({ w: window.innerWidth, h: window.innerHeight })
+  const phone = size.w < PHONE_W
+  const drawCount = phone ? Math.min(scenario.count ?? 1000, PHONE_MAX_COUNT) : scenario.count ?? 1000
   const fgRef = useRef()
   const fitOnStop = useRef(true)
 
@@ -201,8 +209,28 @@ export default function App() {
   }, [scenario.name])
 
   useEffect(() => {
+    // Opening and closing sheets on a phone shouldn't change the desktop layout.
+    if (phone) return
     localStorage.setItem(LAYOUT_KEY, JSON.stringify({ leftW, rightW, showLeft: showVars, showRight: showDetails }))
-  }, [leftW, rightW, showVars, showDetails])
+  }, [leftW, rightW, showVars, showDetails, phone])
+
+  // A phone has room for one sheet at a time.
+  const openVars = () => {
+    setShowVars(true)
+    if (phone) setShowDetails(false)
+  }
+  const openDetails = () => {
+    setShowDetails(true)
+    if (phone) setShowVars(false)
+  }
+
+  // Phones: fewer pixels to fill keeps the glow smooth and saves battery. Elsewhere the screen's own sharpness.
+  useEffect(() => {
+    const fg = fgRef.current
+    if (!fg) return
+    const dpr = window.devicePixelRatio || 1
+    fg.renderer().setPixelRatio(phone ? Math.min(dpr, 1.5) : dpr)
+  }, [phone])
 
   useEffect(() => {
     const onResize = () => setSize({ w: window.innerWidth, h: window.innerHeight })
@@ -221,8 +249,8 @@ export default function App() {
     const directions = (scenario.directions ?? [])
       .filter((d) => d.label.trim())
       .map((d) => ({ label: d.label.trim(), weight: d.lean ?? 50, levers: directionLevers(base, d.traits) }))
-    return grow(base, seed, forkLevers, committed.horizon, words, milestones, { count: scenario.count ?? 1000, directions })
-  }, [committed, seed, words, milestones, scenario.directions, scenario.count, scenario.adversity])
+    return grow(base, seed, forkLevers, committed.horizon, words, milestones, { count: drawCount, directions })
+  }, [committed, seed, words, milestones, scenario.directions, drawCount, scenario.adversity])
 
   // The variables as root drivers for the hourglass, in their section colours.
   const drivers = useMemo(() => {
@@ -561,7 +589,7 @@ export default function App() {
     if (parent) drillTo(parent)
   }, [tree, focus, drillTo])
 
-  const onNodeClick = useCallback(
+  const pickNode = useCallback(
     (g) => {
       if (view === 'web') {
         setWebFocus((f) => (f === g.id ? null : g.id))
@@ -594,6 +622,11 @@ export default function App() {
     },
     [selected, focus, drillTo, view]
   )
+  // On a phone, tapping something on the map slides its details up.
+  const onNodeClick = (g) => {
+    pickNode(g)
+    if (phone && g.kind !== 'driver' && g.kind !== 'axis') openDetails()
+  }
 
   useEffect(() => {
     const onKey = (e) => {
@@ -906,8 +939,8 @@ export default function App() {
   }
 
   // Panel widths actually used: never squeeze the map below MIN_MAP.
-  const lw = showVars ? Math.min(leftW, Math.max(LEFT.min, size.w - MIN_MAP - (showDetails ? RIGHT.min : 0))) : 0
-  const rw = showDetails ? Math.min(rightW, Math.max(RIGHT.min, size.w - MIN_MAP - lw)) : 0
+  const lw = phone ? 0 : showVars ? Math.min(leftW, Math.max(LEFT.min, size.w - MIN_MAP - (showDetails ? RIGHT.min : 0))) : 0
+  const rw = phone ? 0 : showDetails ? Math.min(rightW, Math.max(RIGHT.min, size.w - MIN_MAP - lw)) : 0
   const graphW = Math.max(MIN_MAP, size.w - lw - rw)
   const mapOnly = !showVars && !showDetails
 
@@ -927,7 +960,7 @@ export default function App() {
   }
 
   return (
-    <div className="app" style={{ gridTemplateColumns: `${lw}px 1fr ${rw}px` }}>
+    <div className={phone ? 'app phone' : 'app'} style={phone ? undefined : { gridTemplateColumns: `${lw}px 1fr ${rw}px` }}>
       {showVars ? (
         <VariablesPanel
           values={editingVars}
@@ -937,6 +970,7 @@ export default function App() {
           scenario={scenario}
           onScenario={setScenario}
           realities={tree.leaves}
+          phone={phone}
           editingFork={
             editingFork && forks[editingFork] && tree.nodes[editingFork]
               ? { ...tree.nodes[editingFork], label: tree.labels[tree.nodes[editingFork].depth] }
@@ -972,7 +1006,7 @@ export default function App() {
           nodeRelSize={2.4}
           nodeColor={view === 'web' ? webNodeColorFn : view === 'hourglass' ? hgNodeColor : (g) => g.color}
           nodeOpacity={0.95}
-          nodeResolution={12}
+          nodeResolution={phone ? 8 : 12}
           nodeThreeObject={nodeThreeObject}
           nodeThreeObjectExtend
           linkColor={view === 'web' ? webLinkColor : view === 'hourglass' ? hgLinkColor : (l) => l.color}
@@ -1005,9 +1039,21 @@ export default function App() {
 
         <header className="topbar">
           {!showVars && (
-            <button className="chip" onClick={() => setShowVars(true)}>
+            <button className="chip" onClick={openVars}>
               ☰ Variables
             </button>
+          )}
+          {phone && (
+            <>
+              {!showDetails && (
+                <button className="chip" onClick={openDetails}>
+                  Details
+                </button>
+              )}
+              <button className={moreOpen ? 'chip more on' : 'chip more'} onClick={() => setMoreOpen((o) => !o)} aria-expanded={moreOpen} title="Layout, realities and more">
+                {moreOpen ? '✕' : '⋯'}
+              </button>
+            </>
           )}
           <nav className="trail" aria-label="Where you are in the tree">
             {pathTo(tree, focus).map((id, i) => (
@@ -1046,7 +1092,7 @@ export default function App() {
               })}
             </nav>
           )}
-          <div className="toggles">
+          <div className={phone && !moreOpen ? 'toggles folded' : 'toggles'}>
             <label className="chip select layout" title={VIEWS.find(([k]) => k === view)?.[2]}>
               Layout:
               <select value={view} onChange={(e) => setView(e.target.value)}>
@@ -1089,11 +1135,13 @@ export default function App() {
             <button className="chip" onClick={reroll} title="Same variables, different luck">
               ↻ Reroll fate · world #{seed}
             </button>
-            <button className="chip" onClick={toggleMapOnly} title={mapOnly ? 'Bring back both panels' : 'Hide both panels and give the map the whole window'}>
-              {mapOnly ? '⤡ Show panels' : '⤢ Map only'}
-            </button>
-            {!showDetails && !mapOnly && (
-              <button className="chip" onClick={() => setShowDetails(true)}>
+            {!phone && (
+              <button className="chip" onClick={toggleMapOnly} title={mapOnly ? 'Bring back both panels' : 'Hide both panels and give the map the whole window'}>
+                {mapOnly ? '⤡ Show panels' : '⤢ Map only'}
+              </button>
+            )}
+            {!showDetails && !mapOnly && !phone && (
+              <button className="chip" onClick={openDetails}>
                 Details ‹
               </button>
             )}
@@ -1243,14 +1291,14 @@ export default function App() {
         onFork={forkHere}
         onEditFork={(id) => {
           setEditingFork(id)
-          setShowVars(true)
+          openVars()
         }}
         onRemoveFork={removeFork}
       />
       ) : (
         <div />
       )}
-        {showVars && (
+        {showVars && !phone && (
           <Splitter
             side="left"
             at={lw}
@@ -1260,7 +1308,7 @@ export default function App() {
             onReset={() => setLeftW(LEFT.def)}
           />
         )}
-        {showDetails && (
+        {showDetails && !phone && (
           <Splitter
             side="right"
             at={rw}
@@ -1468,7 +1516,7 @@ function DirectionCompare({ tree, onSelect, sameTraits }) {
   )
 }
 
-function VariablesPanel({ values, onChange, groups, words, scenario, onScenario, realities, editingFork, onStopEditing, onHide, onReset, horizon, onHorizon, milestones, onMilestones }) {
+function VariablesPanel({ values, onChange, groups, words, scenario, onScenario, realities, phone, editingFork, onStopEditing, onHide, onReset, horizon, onHorizon, milestones, onMilestones }) {
   const [editWords, setEditWords] = useState(false)
   // The custom reality count being typed, before Grow commits it (null when not editing).
   const [customCount, setCustomCount] = useState(null)
@@ -1629,12 +1677,14 @@ function VariablesPanel({ values, onChange, groups, words, scenario, onScenario,
             Pick a whole number from {COUNT_RANGE.min} to {COUNT_RANGE.max.toLocaleString()}. Grow uses {clampCount(customCount).toLocaleString()}.
           </small>
         )}
-        {realities !== (scenario.count ?? 1000) && (
+        {phone && (scenario.count ?? 1000) > PHONE_MAX_COUNT ? (
+          <small className="note">On a phone the map draws at most {PHONE_MAX_COUNT.toLocaleString()} realities, so it stays smooth. Open it on a computer to see all {(scenario.count ?? 1000).toLocaleString()}.</small>
+        ) : realities !== (scenario.count ?? 1000) && (
           <small className="note">
             You asked for {(scenario.count ?? 1000).toLocaleString()}; it lands at {realities.toLocaleString()}. The tree branches a whole number of ways at each step, so it gets as close as it can.
           </small>
         )}
-        {(scenario.count ?? 1000) > SLOW_COUNT && (
+        {!phone && (scenario.count ?? 1000) > SLOW_COUNT && (
           <small className="note">Above {SLOW_COUNT.toLocaleString()} the map may feel slower to turn. The odds barely change past 1,000.</small>
         )}
       </section>

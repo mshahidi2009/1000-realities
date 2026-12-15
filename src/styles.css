@@ -331,3 +331,62 @@ input.text.inline { padding: 3px 6px; font-size: 12px; }
 .count-custom { display: flex; gap: 6px; margin-top: 6px; }
 .count-custom input { flex: 1; min-width: 0; }
 .count-custom .chip { padding: 4px 14px; }
+
+/* ---------- phones: the map fills the screen, panels slide up as sheets ---------- */
+.app { height: 100dvh; }
+.panel { height: 100dvh; }
+.app.phone { display: block; }
+.app.phone .stage { height: 100dvh; }
+.app.phone .panel {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 20;
+  border: 1px solid #262e44; border-bottom: 0; border-radius: 16px 16px 0 0;
+  padding: 0 14px calc(20px + env(safe-area-inset-bottom));
+  box-shadow: 0 -12px 40px rgba(0, 0, 0, 0.55);
+  animation: sheet-in 0.25s ease-out both;
+  overscroll-behavior: contain;
+}
+.app.phone .panel.left { height: 82dvh; }
+.app.phone .panel.right { height: 58dvh; }
+@keyframes sheet-in { from { transform: translateY(40px); opacity: 0; } to { transform: none; opacity: 1; } }
+/* A grab bar and a header that stays put while the sheet scrolls. */
+.app.phone .panel-head {
+  position: sticky; top: 0; z-index: 2; background: #0b0f1a;
+  padding: 18px 0 10px; margin-bottom: 4px;
+}
+.app.phone .panel-head::before {
+  content: ''; position: absolute; top: 7px; left: 50%; width: 38px; height: 4px; margin-left: -19px;
+  border-radius: 2px; background: #2f3850;
+}
+.app.phone .panel-head .icon { width: 34px; height: 34px; font-size: 0; }
+.app.phone .panel-head .icon::before { content: '✕'; font-size: 14px; }
+
+.app.phone .topbar {
+  top: calc(8px + env(safe-area-inset-top)); left: calc(8px + env(safe-area-inset-left)); right: calc(8px + env(safe-area-inset-right));
+  flex-wrap: wrap; gap: 6px;
+}
+.app.phone .chip.more { margin-left: auto; min-width: 40px; font-size: 15px; line-height: 1; }
+.app.phone .chip.more.on { color: #fff; border-color: #48526e; }
+/* The trail and direction chips get their own rows and scroll sideways. */
+.app.phone .trail { order: 5; flex: 1 0 100%; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+.app.phone .dir-chips { order: 6; flex: 1 0 100%; margin: 0; }
+.app.phone .toggles {
+  order: 4; flex: 1 0 100%; justify-content: flex-start;
+  background: rgba(8, 11, 20, 0.94); border: 1px solid #262e44; border-radius: 12px; padding: 8px;
+}
+.app.phone .toggles.folded { display: none; }
+.app.phone .legend { bottom: calc(8px + env(safe-area-inset-bottom)); font-size: 11px; gap: 3px 10px; }
+.app.phone .legend .hint { display: none; }
+.app.phone .effects-card { top: auto; bottom: calc(56px + env(safe-area-inset-bottom)); left: 8px; width: calc(100% - 16px); }
+.app.phone .slice-card { top: auto; bottom: calc(56px + env(safe-area-inset-bottom)); right: 8px; width: 190px; }
+
+/* Touch screens: thumb-sized targets. */
+@media (pointer: coarse) {
+  .chip, .crumb { padding: 7px 13px; }
+  .seg button, .chip.seg button { padding: 6px 12px; }
+  .presets button, .adv-kinds button { padding: 7px 0; }
+  .pills button { padding: 6px 12px; }
+  .switch { width: 34px; height: 20px; }
+  .switch::after { width: 14px; height: 14px; top: 2px; left: 2px; }
+  .switch.on::after { left: 16px; }
+  input[type='range'] { height: 28px; }
+}
