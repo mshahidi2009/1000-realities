@@ -40,6 +40,13 @@ npm install
 npm run dev     # http://localhost:5180
 ```
 
+## Ocean simulator
+
+`ocean/index.html` is a separate, self-contained page (no build step): a top-down ocean with
+1–1,000 animals (whales, dolphins, big fish, small fish, starfish), ten regional seas picked on a
+globe, and zoom from a 400 m bird's-eye view down to phytoplankton. Open the file directly, or
+visit http://localhost:5180/ocean/ while `npm run dev` is running.
+
 ## Next
 
 War-game mode: several players or rivals moving in the same arena.
