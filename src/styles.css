@@ -390,3 +390,25 @@ input.text.inline { padding: 3px 6px; font-size: 12px; }
   .switch.on::after { left: 16px; }
   input[type='range'] { height: 28px; }
 }
+
+/* ---------- answer card: what this layout found ---------- */
+.answer-card {
+  position: absolute; left: 12px; bottom: 84px; width: min(380px, calc(100% - 24px)); z-index: 4;
+  background: rgba(10, 14, 26, 0.9); border: 1px solid #2c3350; border-left: 3px solid #ffc53d; border-radius: 0 10px 10px 0;
+  padding: 9px 12px 10px; backdrop-filter: blur(6px); animation: group-in 0.3s ease-out both;
+}
+.answer-q {
+  display: flex; width: 100%; align-items: center; gap: 8px; background: none; border: 0; padding: 0; margin-bottom: 4px;
+  color: #ffe2a0; font-size: 11px; text-transform: uppercase; letter-spacing: 0.07em; font-weight: 650; text-align: left;
+}
+.answer-q i { margin-left: auto; font-style: normal; color: #8b94a8; font-size: 14px; }
+.answer-head { margin: 0; font-size: 13.5px; font-weight: 620; color: #eef1f7; line-height: 1.4; }
+.answer-line { margin: 5px 0 0; color: #aab3c5; font-size: 12.5px; line-height: 1.45; }
+.answer-scope { margin: 6px 0 0; color: #6f7890; font-size: 11px; }
+.answer-go { margin-top: 8px; font-size: 12px; border-color: rgba(255, 197, 61, 0.45); color: #ffe2a0; }
+.answer-card.folded .answer-head { font-size: 12.5px; }
+.app.phone .answer-card { left: 8px; bottom: calc(52px + env(safe-area-inset-bottom)); width: calc(100% - 16px); }
+.app.phone .effects-card, .app.phone .slice-card { top: 150px; bottom: auto; }
+/* A narrow map wraps the legend onto more lines: lift the card clear of it. */
+.stage { container-type: inline-size; }
+@container (max-width: 760px) { .answer-card { bottom: 112px; } }

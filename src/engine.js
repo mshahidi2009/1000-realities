@@ -620,7 +620,7 @@ export function causalWeb(values, horizon, varDefs, words = {}, toLevers = (x) =
       delta = (id) => (up[id] ?? 0) - (dn[id] ?? 0)
     }
     const label = d.kind === 'choice' ? `${d.label}: ${d.options.find(([o]) => o === values[d.key])?.[1] ?? ''}` : d.label
-    nodes.push({ id: `var-${d.key}`, kind: 'variable', label, level: 0 })
+    nodes.push({ id: `var-${d.key}`, kind: 'variable', label, level: 0, choice: d.kind === 'choice' })
     for (const e of EVENTS) {
       const dv = delta(e.id)
       if (Math.abs(dv) >= 0.02) links.push({ source: `var-${d.key}`, target: `ev-${e.id}`, sign: Math.sign(dv), strength: Math.abs(dv) })

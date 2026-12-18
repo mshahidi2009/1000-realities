@@ -65,6 +65,7 @@ import { buildGalaxy, buildLanes, buildRadial, buildRiver } from './layouts.js'
 import { buildBraid, buildCoral, buildHourglass } from './shapes.js'
 import { buildFractal, buildHex, buildHoneycomb } from './patterns.js'
 import { buildMindMap } from './mindmap.js'
+import { answer } from './insights.js'
 
 const STORAGE_KEY = '1000-realities:v1'
 const LAYOUT_KEY = '1000-realities:layout:v1'
@@ -187,6 +188,8 @@ export default function App() {
   const [showVars, setShowVars] = useState(window.innerWidth < PHONE_W ? false : initialLayout.showLeft)
   const [showDetails, setShowDetails] = useState(window.innerWidth < PHONE_W ? false : initialLayout.showRight)
   const [moreOpen, setMoreOpen] = useState(false)
+  // The answer card: open on bigger screens, folded to its headline on a phone.
+  const [cardOpen, setCardOpen] = useState(window.innerWidth >= PHONE_W)
   const [leftW, setLeftW] = useState(initialLayout.leftW)
   const [rightW, setRightW] = useState(initialLayout.rightW)
   const [size, setSize] = useState({ w: window.innerWidth, h: window.innerHeight })
@@ -378,6 +381,9 @@ export default function App() {
     const w = causalWeb(valuesFor(words, committed.vars), committed.horizon, words.vars.filter((v) => v.on), words, (x) => toLevers(words, x))
     return { nodes: w.nodes.map((n) => ({ ...n })), links: w.links.map((l) => ({ ...l })) }
   }, [committed, words])
+
+  // What this layout found, in plain words.
+  const card = useMemo(() => answer(view, { tree, focus, metric, web }), [view, tree, focus, metric, web])
 
   // ---------- hourglass interactions ----------
   // Hover an ending to trace its thread up through the waist to the drivers behind it;
@@ -1215,6 +1221,34 @@ export default function App() {
             ))}
             <small>A short purple bar with a long gold one: it matters later. Long purple, short gold: the milestone washes it out.</small>
           </div>
+        )}
+        {card && (
+          <section className={cardOpen ? 'answer-card' : 'answer-card folded'} aria-live="polite">
+            <button className="answer-q" onClick={() => setCardOpen((o) => !o)} aria-expanded={cardOpen} title={cardOpen ? 'Fold the answer' : 'Open the answer'}>
+              <span>{card.q}</span>
+              <i>{cardOpen ? '–' : '+'}</i>
+            </button>
+            <p className="answer-head">{card.head}</p>
+            {cardOpen && (
+              <>
+                {card.lines.map((l) => (
+                  <p key={l} className="answer-line">{l}</p>
+                ))}
+                {focus !== tree.rootId && <p className="answer-scope">Within the branch you're in. Press Esc or tap Now to see the whole map.</p>}
+                {card.target && tree.nodes[card.target.id] && (
+                  <button
+                    className="chip answer-go"
+                    onClick={() => {
+                      setSelectedId(card.target.id)
+                      openDetails()
+                    }}
+                  >
+                    {card.target.label} →
+                  </button>
+                )}
+              </>
+            )}
+          </section>
         )}
         {view === 'web' ? (
           <div className="legend">
