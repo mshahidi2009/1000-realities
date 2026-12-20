@@ -21,12 +21,15 @@ export const QUESTIONS = {
   time: 'How does it unfold over time?',
   decided: 'Where does it get decided?',
   why: 'Why does it end that way?',
+  story: 'What are the main storylines?',
+  pressure: 'How much pressure can it take?',
+  chaos: 'Does a small edge snowball or wash out?',
 }
 export const VIEW_QUESTION = {
   honeycomb: 'likely', galaxy: 'likely', hexagon: 'likely', strands: 'likely',
   cone: 'time', river: 'time', braid: 'time', all: 'time',
-  fractal: 'decided', coral: 'decided', radial: 'decided',
-  mindmap: 'why', web: 'why', hourglass: 'why', lanes: 'why',
+  fractal: 'chaos', coral: 'decided', radial: 'decided',
+  mindmap: 'story', terrain: 'pressure', web: 'why', hourglass: 'why', lanes: 'why',
 }
 
 // ---------- the futures in view ----------
@@ -298,6 +301,7 @@ function decided(view, { tree, focus }) {
       head: sh.collapse > 0 ? `${pct(sh.collapse)} of futures hit a dead end (${name('collapse')}).` : 'No future on this map collapses.',
       lines,
       target: worst ? { id: worst.n.id, label: 'Show the likeliest dead end' } : tp && { id: tp.n.id, label: 'Show the hinge' },
+      isolate: worst ? { ids: sc.leaves.filter(({ n }) => n.archetype === 'collapse').map(({ n }) => n.id), label: 'dead ends' } : null,
     }
   }
   if (view === 'radial') {
@@ -392,12 +396,95 @@ function why(view, { tree, focus, web }) {
   return { head: `The event that helps most: "${up.label}". It's on ${pct(up.a)} of ${paths} vs ${pct(up.b)} of the rest.`, lines }
 }
 
+// ---------- storylines, terrain and sensitivity ----------
+
+function story({ tree, data }) {
+  const st = data?.story
+  if (!st?.ends.length) return null
+  // A storyline is named by the event where it splits off, and where it ends up if that differs.
+  const beat = (s) => {
+    const a = s.beats[0]?.lead.event?.label ?? 'this branch'
+    const b = s.beats.at(-1)?.lead.event?.label
+    return b && b !== a ? `${a} … ${b}` : a
+  }
+  const top = st.ends[0]
+  const risky = [...st.ends].sort((a, b) => a.good - b.good)[0]
+  const best = [...st.ends].sort((a, b) => b.good - a.good)[0]
+  const lines = [`Likeliest: "${beat(top)}" (${pct(top.p)} of futures), mostly ${name(top.top)}; ${pct(top.good)} end well for you.`]
+  if (best !== top && best.good > top.good) lines.push(`Best for you: "${beat(best)}", ${pct(best.good)} end well (${pct(best.p)} of futures).`)
+  const showRisk = st.ends.length > 1 && risky.good < 0.5
+  if (showRisk && risky !== top) lines.push(`Riskiest: "${beat(risky)}", only ${pct(risky.good)} end well (${pct(risky.p)} of futures).`)
+  lines.push('Click a storyline to isolate it, then switch layouts to trace it.')
+  return {
+    head: `${st.ends.length} storyline${st.ends.length === 1 ? '' : 's'} cover ${tree.leaves.toLocaleString()} futures.`,
+    lines,
+    isolate: showRisk ? { ids: risky.leaves, label: `storyline: ${beat(risky)}`, button: `Isolate the ${risky === top ? 'likeliest' : 'riskiest'} storyline (${risky.leaves.length})` } : null,
+  }
+}
+
+function pressure({ data }) {
+  if (!data) return null
+  const c = data.cliff
+  if (!c) {
+    return {
+      head: 'No cliff: your score eases down as pressure rises, with no sudden drop.',
+      lines: [`Across the map the score averages ${Math.round(data.mean)}. Higher ground is where the plan copes; lower ground is where it strains.`],
+    }
+  }
+  return {
+    head: c.axis === 'x'
+      ? `A cliff: past about ${c.pressure.toFixed(1)} outside shocks, your score drops from ${Math.round(c.top)} to ${Math.round(c.bottom)}.`
+      : `A cliff: once stress peaks above about ${Math.round(c.peak)}, your score drops from ${Math.round(c.top)} to ${Math.round(c.bottom)}.`,
+    lines: [
+      c.axis === 'x'
+        ? `${c.count} realities (${pct(c.share)}) fall off it: the shocks from outside, not your own bets, are what tip them.`
+        : `${c.count} realities (${pct(c.share)}) fall off it. Outside shocks alone only wear the score down slowly; running this hot is what breaks it.`,
+      'Isolate them, then switch to the Mind map or Timeline lanes to trace what led there.',
+    ],
+    isolate: { ids: c.ids, label: 'fell off the cliff' },
+  }
+}
+
+function chaos({ tree, focus, sens }) {
+  if (!sens) return null
+  const h = sens.here
+  const at = (frac) => {
+    const i = Math.round(frac * (h.times.length - 1))
+    return `×${h.amp[i].toFixed(1)} by ${timeLabelOf(tree, h.times[i])}`
+  }
+  const kids = Object.entries(sens.kids).map(([id, s]) => ({ n: tree.nodes[id], s })).filter((k) => k.n)
+  kids.sort((a, b) => b.s.final - a.s.final)
+  const lab = (k) => (k.n.direction != null && tree.nodes[focus].depth === 0 ? tree.directions[k.n.direction] : k.n.event.label)
+  const lines = [`Over time: ${at(0.25)}, ${at(0.5)}, ${at(1)}. It changes the ending in ${pct(h.flip)} of futures.`]
+  if (kids.length > 1 && kids[0].s.final - kids.at(-1).s.final > 0.3) {
+    lines.push(`Most chaotic next: "${lab(kids[0])}" (×${kids[0].s.final.toFixed(1)}). Most stable: "${lab(kids.at(-1))}" (×${kids.at(-1).s.final.toFixed(1)}).`)
+  }
+  const a = h.final
+  return {
+    head: a >= 1.6
+      ? `A small edge snowballs: a 1% better start ends ${a.toFixed(1)}× further apart.`
+      : a <= 0.8
+        ? `A small edge washes out: a 1% better start fades to ×${a.toFixed(1)} by the end.`
+        : `A small edge holds roughly steady (×${a.toFixed(1)}): neither snowballs nor fades.`,
+    lines,
+    target: kids[0] && { id: kids[0].n.id, label: 'Show the most chaotic branch' },
+  }
+}
+const timeLabelOf = (tree, t) => {
+  const i = tree.steps.findIndex((x) => x >= t - 1e-6)
+  if (i >= 0 && Math.abs(tree.steps[i] - t) < 0.05 * tree.horizon) return tree.labels[i]
+  return t >= 1 ? `${t.toFixed(t < 3 ? 1 : 0)} yr` : `${Math.round(t * 12)} mo`
+}
+
 export function answer(view, ctx) {
   const q = VIEW_QUESTION[view]
   if (!q) return null
   let a = null
   try {
     if (q === 'likely') a = likely(view, ctx)
+    else if (q === 'story') a = story(ctx)
+    else if (q === 'pressure') a = pressure(ctx)
+    else if (q === 'chaos') a = chaos(ctx)
     else if (view === 'cone') a = cone(ctx)
     else if (view === 'all') a = every(ctx)
     else if (q === 'time') a = flow(view, ctx)

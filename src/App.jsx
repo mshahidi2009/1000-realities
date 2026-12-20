@@ -25,6 +25,8 @@ import {
   simulate,
   subtreeIds,
   setOutcomeNames,
+  pruneTree,
+  sensitivity,
   CRITERIA,
   GOOD_SCORE,
 } from './engine.js'
@@ -68,7 +70,8 @@ import {
 import { buildGalaxy, buildLanes, buildRadial, buildRiver } from './layouts.js'
 import { buildBraid, buildCoral, buildHourglass } from './shapes.js'
 import { buildFractal, buildHex, buildHoneycomb } from './patterns.js'
-import { buildMindMap } from './mindmap.js'
+import { buildStorylines } from './storylines.js'
+import { buildTerrain } from './terrain.js'
 import { answer } from './insights.js'
 
 const STORAGE_KEY = '1000-realities:v1'
@@ -96,7 +99,8 @@ const VIEWS = [
   ['strands', 'Strands', 'Similar realities bundled into one strand per archetype per step', '3D maps'],
   ['all', 'Every reality', 'All realities, faded by how unlikely they are', '3D maps'],
   ['cone', 'Cone', 'Cone of plausibility: best, most likely and worst cases over time', '3D maps'],
-  ['mindmap', 'Mind map', 'Every event joined by cause and effect: what makes what more or less likely', '3D maps'],
+  ['mindmap', 'Mind map', 'Your futures clustered into a handful of storylines, with the odds on every branch', '3D maps'],
+  ['terrain', 'Terrain', 'Your score as a landscape over the pressure each reality faced: plateaus you cope with, cliffs where it drops', '3D maps'],
   ['radial', 'Radial tree', 'Now at the centre, futures branching outward, rings for time', '3D maps'],
   ['galaxy', 'Galaxy of outcomes', 'Endings grouped into constellations by outcome', '3D maps'],
   ['hexagon', 'Hexagon eye', 'A compound eye: similar endings packed into hex facets, six directions pulling against each other', '3D maps'],
@@ -138,10 +142,10 @@ const AXES_VIEWS = ['strands', 'all', 'cone']
 const DEPTH_VIEWS = ['strands', 'all', 'cone', 'radial']
 const LAYOUTS = {
   radial: buildRadial, river: buildRiver, galaxy: buildGalaxy, lanes: buildLanes,
-  hexagon: buildHex, honeycomb: buildHoneycomb, mindmap: buildMindMap, fractal: buildFractal, coral: buildCoral, braid: buildBraid, hourglass: buildHourglass,
+  hexagon: buildHex, honeycomb: buildHoneycomb, mindmap: buildStorylines, terrain: buildTerrain, fractal: buildFractal, coral: buildCoral, braid: buildBraid, hourglass: buildHourglass,
 }
 // Views drawn from fine-grained runs rather than the tree, and how many runs each uses.
-const RUN_VIEWS = { braid: 700, mindmap: 2000 }
+const RUN_VIEWS = { braid: 700 }
 const ANIM_MS = 450
 
 const pct = (p) => (p >= 0.1 ? `${(p * 100).toFixed(0)}%` : p >= 0.001 ? `${(p * 100).toFixed(1)}%` : `${(p * 100).toFixed(2)}%`)
@@ -250,7 +254,7 @@ export default function App() {
   }, [])
 
   // The simulation runs on levers; each scenario's own variables drive them.
-  const tree = useMemo(() => {
+  const fullTree = useMemo(() => {
     // Adversarial events ride along in every set of levers, so every branch and what-if feels them.
     const adv = adversityLevers(scenario.adversity)
     const lev = (vals) => ({ ...toLevers(words, valuesFor(words, vals)), __adv: adv, __w: weights })
@@ -262,6 +266,26 @@ export default function App() {
       .map((d) => ({ label: d.label.trim(), weight: d.lean ?? 50, levers: directionLevers(base, d.traits) }))
     return grow(base, seed, forkLevers, committed.horizon, words, milestones, { count: drawCount, directions })
   }, [committed, seed, words, milestones, scenario.directions, drawCount, scenario.adversity, weights])
+
+  // Isolating: pick a set of realities in one layout (a storyline, a cliff, an ending)
+  // and every layout and card shows only those, until you show all again. Each step
+  // narrows the last; regrowing the tree clears it, since the realities are new.
+  const [isolate, setIsolate] = useState(null)
+  const live = isolate && isolate.base === fullTree ? isolate : null
+  const tree = useMemo(() => (live ? pruneTree(fullTree, live.ids) : fullTree), [fullTree, live])
+  const fullRef = useRef(fullTree)
+  fullRef.current = fullTree
+  const isolateSet = (ids, label) => {
+    if (!ids?.length) return
+    const base = fullRef.current
+    setIsolate((cur) => ({ base, ids, labels: [...(cur && cur.base === base ? cur.labels : []), label] }))
+    setFocusId('r')
+    fitOnStop.current = true
+  }
+  const showAll = () => {
+    setIsolate(null)
+    fitOnStop.current = true
+  }
 
   // The variables as root drivers for the hourglass, in their section colours.
   const drivers = useMemo(() => {
@@ -285,7 +309,7 @@ export default function App() {
     // viewing angle fit first, then swing the camera round to that angle.
     const fg = fgRef.current
     // Strands carry their names to the right of the horizon, so leave room for them.
-    const pad = view === 'cone' ? 45 : view === 'strands' ? 150 : view === 'braid' ? 70 : 30
+    const pad = view === 'cone' ? 45 : view === 'strands' || view === 'mindmap' ? 150 : view === 'braid' ? 70 : 30
     const cam = treeData?.camera
     if (!fg) return
     // The fit measures objects where they were last drawn; bring every one up to date
@@ -357,11 +381,20 @@ export default function App() {
   // Mind map: the event whose causes and consequences are lit (click again to clear).
   const [mmFocus, setMmFocus] = useState(null)
   useEffect(() => setMmFocus(null), [view, focus, tree])
+  // Fractal: does a 1% edge snowball or wash out? Tested from here, and from each next branch.
+  const sens = useMemo(() => {
+    if (view !== 'fractal') return null
+    const f = tree.nodes[focus]
+    if (!f.children.length) return null
+    const run = (n, runs) => sensitivity({ levers: n.vars, state: n.state, t0: n.t, horizon: tree.horizon, seed, runs, n: 20, milestones })
+    const kids = Object.fromEntries(f.children.slice(0, 8).map((c) => [c, run(tree.nodes[c], 80)]))
+    return { here: run(f, 160), kids }
+  }, [view, tree, focus, seed, milestones])
   const treeData = useMemo(() => {
     if (view === 'web') return null
-    if (LAYOUTS[view]) return LAYOUTS[view]({ tree, ids: visibleIds, focus, selected, zMode, traj, metric, milestones, drivers, mmFocus })
+    if (LAYOUTS[view]) return LAYOUTS[view]({ tree, ids: visibleIds, focus, selected, zMode, traj, metric, milestones, drivers, mmFocus, sens })
     return buildTreeView({ tree, ids: visibleIds, focus, selected, zMode, mode: view })
-  }, [tree, visibleIds, focus, selected, zMode, view, traj, metric, milestones, drivers, mmFocus])
+  }, [tree, visibleIds, focus, selected, zMode, view, traj, metric, milestones, drivers, mmFocus, sens])
 
   // Mind map links, read out in plain words.
   const mmLinkLabel = useCallback(
@@ -391,7 +424,7 @@ export default function App() {
   }, [committed, words])
 
   // What this layout found, in plain words.
-  const card = useMemo(() => answer(view, { tree, focus, metric, web }), [view, tree, focus, metric, web])
+  const card = useMemo(() => answer(view, { tree, focus, metric, web, data: treeData, sens }), [view, tree, focus, metric, web, treeData, sens])
 
   // ---------- hourglass interactions ----------
   // Hover an ending to trace its thread up through the waist to the drivers behind it;
@@ -481,7 +514,23 @@ export default function App() {
       if (k < 1) raf = requestAnimationFrame(step)
     }
     raf = requestAnimationFrame(step)
-    return () => cancelAnimationFrame(raf)
+    // Whatever interrupts the glide, every node ends exactly where it belongs.
+    const snap = setTimeout(() => {
+      for (const n of moving) {
+        n.fx = n.tx
+        n.fy = n.ty
+        n.fz = n.tz
+      }
+    }, ANIM_MS + 120)
+    return () => {
+      cancelAnimationFrame(raf)
+      clearTimeout(snap)
+      for (const n of moving) {
+        n.fx = n.tx
+        n.fy = n.ty
+        n.fz = n.tz
+      }
+    }
   }, [graphData, view])
 
   // Switching view: refit the camera once the new layout settles.
@@ -532,7 +581,7 @@ export default function App() {
   }, [])
   useEffect(() => {
     if (!bloom.current) return
-    const soft = view === 'web' || view === 'lanes' || view === 'hexagon' || view === 'honeycomb' || view === 'mindmap'
+    const soft = view === 'web' || view === 'lanes' || view === 'hexagon' || view === 'honeycomb' || view === 'mindmap' || view === 'terrain'
     bloom.current.strength = soft ? 0.22 : view === 'river' ? 0.45 : 0.75
     bloom.current.threshold = soft ? 0.6 : 0.35
   }, [view])
@@ -610,6 +659,16 @@ export default function App() {
         return
       }
       if (g.kind === 'driver' || g.kind === 'axis') return
+      // A storyline or a cliff: isolate the realities in it, to follow into other layouts.
+      if (g.kind === 'story') {
+        if (g.seg.parent) isolateSet(g.seg.leaves, `storyline: ${g.seg.beats[0]?.lead.event?.label ?? 'this branch'}`)
+        setSelectedId(g.pick)
+        return
+      }
+      if (g.kind === 'cliff') {
+        isolateSet(g.cliff.ids, 'fell off the cliff')
+        return
+      }
       if (g.kind?.startsWith('mm')) {
         setMmFocus((f) => (f === g.id ? null : g.id))
         return
@@ -731,6 +790,32 @@ export default function App() {
         }
         return grp
       }
+      if (g.kind === 'story') {
+        const lines = g.end ? [...g.text, g.end] : g.text
+        const sp = sprite(lines.join('\n'), 4, g.end ? underGlow(g.color) : g.lit ? '#ffffff' : '#c9d0de', 'rgba(6,9,18,0.86)')
+        sp.padding = 3
+        sp.borderRadius = 4
+        sp.borderWidth = 0.4
+        sp.borderColor = g.end ? underGlow(g.color, 0.3) : g.lit ? 'rgba(255,255,255,0.5)' : 'rgba(80,92,120,0.6)'
+        sp.material.depthTest = false
+        sp.renderOrder = 9
+        // Endings read to the right of their dot; forks sit above theirs.
+        const wide = Math.max(...lines.map((l) => l.length)) * 4 * 0.56
+        sp.position.x = !g.seg.parent ? -14 : g.end ? wide / 2 + 6 : 0
+        sp.position.y = !g.seg.parent || g.end ? 0 : 4 + lines.length * 2.6
+        return sp
+      }
+      if (g.kind === 'cliff') {
+        const sp = sprite(`⚠ Cliff · ${g.cliff.count} realities fall here · click to isolate`, 4.6, '#ffd0d5', 'rgba(60,8,16,0.9)')
+        sp.padding = 3
+        sp.borderRadius = 4
+        sp.borderWidth = 0.5
+        sp.borderColor = 'rgba(255,77,94,0.7)'
+        sp.material.depthTest = false
+        sp.renderOrder = 10
+        sp.position.y = 8
+        return sp
+      }
       if (g.kind?.startsWith('mm')) {
         const ev = g.kind === 'mmEvent'
         const sp = sprite(g.label, ev ? 5 : 6, g.lit === false ? '#4a5266' : underGlow(ev ? '#e2e8f4' : g.color), 'rgba(6,9,18,0.72)')
@@ -823,6 +908,20 @@ export default function App() {
         else sp.position.y = 9
         return sp
       }
+      if (g.sens && !isSel) {
+        const a = g.sens.final
+        const word = a >= 1.6 ? `snowballs ×${a.toFixed(1)}` : a <= 0.8 ? `washes out ×${a.toFixed(1)}` : `holds ×${a.toFixed(1)}`
+        const c = a >= 1.6 ? '#ffb057' : a <= 0.8 ? '#5eead4' : '#c9d0de'
+        const sp = sprite(`${g.hinge ? '⚡ ' : ''}1% edge ${word}`, 4.2, underGlow(c), 'rgba(6,9,18,0.88)')
+        sp.padding = 2
+        sp.borderRadius = 3
+        sp.borderWidth = 0.4
+        sp.borderColor = underGlow(c, 0.3)
+        sp.material.depthTest = false
+        sp.renderOrder = 9
+        sp.position.y = 9
+        return sp
+      }
       if (g.hinge && !isSel) {
         const sp = sprite(`⚡ ${g.hingeWord ?? 'Hinge'} · ${g.hinge.label}`, 4.2, underGlow('#ffe2a0'), 'rgba(6,9,18,0.88)')
         sp.padding = 2
@@ -876,6 +975,16 @@ export default function App() {
       if (g.kind === 'bar' && g.b.archetype === 'origin') return '<b>Where every reality begins</b>'
       if (g.kind === 'dirLane') {
         return `<div class="tip"><b style="color:${DIR_COLORS[g.direction % DIR_COLORS.length]}">${esc(g.label)}</b><br>Every reality in this band follows this direction<br><span style="color:#7f8aa3">Click to see it on the right</span></div>`
+      }
+      if (g.kind === 'story') {
+        const sg = g.seg
+        if (!sg.parent) return '<div class="tip"><b>Where every storyline starts</b></div>'
+        const tail = sg.children.length ? `Splits into ${sg.children.length} storylines` : `Ends ${esc(ARCHETYPES[sg.top].name)} ${pct(sg.mix[sg.top])} of the time · ${pct(sg.good)} end well for you`
+        return `<div class="tip"><b>${pct(sg.p)} of futures</b> follow this · ${sg.leaves.length.toLocaleString()} realities<br>${tail}<br><span style="color:#7f8aa3">Click to isolate them, then switch layouts to look closer</span></div>`
+      }
+      if (g.kind === 'cliff') {
+        const c = g.cliff
+        return `<div class="tip"><b style="color:#ff8a95">A cliff</b><br>${c.axis === 'x' ? `Past about ${c.pressure.toFixed(1)} outside shocks` : `Once stress peaks above about ${c.peak.toFixed(0)}`}, the score drops from ${c.top.toFixed(0)} to ${c.bottom.toFixed(0)}<br>${c.count} realities fall below the line here<br><span style="color:#7f8aa3">Click to isolate them</span></div>`
       }
       if (g.kind === 'mmNow') return '<div class="tip"><b>Now</b><br>Where every reality begins</div>'
       if (g.kind === 'mmDir') {
@@ -1034,18 +1143,18 @@ export default function App() {
           linkOpacity={view === 'web' ? 0.6 : 0.55}
           linkWidth={view === 'web' ? (l) => Math.min(3, 0.3 + l.strength * 14) : (l) => l.width}
           linkResolution={5}
-          linkDirectionalParticles={view === 'web' ? (l) => (webLinkLit(l) && webLit ? 2 : 0) : view === 'mindmap' ? (l) => (mmFocus && l.arrow ? 2 : 0) : 0}
-          linkDirectionalArrowLength={view === 'mindmap' ? (l) => (l.arrow ? 3.5 : 0) : 0}
+          linkDirectionalParticles={view === 'web' ? (l) => (webLinkLit(l) && webLit ? 2 : 0) : 0}
+          linkDirectionalArrowLength={0}
           linkDirectionalArrowRelPos={0.94}
-          linkCurvature={view === 'mindmap' ? 0.22 : 0}
-          linkLabel={view === 'mindmap' ? mmLinkLabel : undefined}
+          linkCurvature={0}
+          linkLabel={undefined}
           linkDirectionalParticleWidth={1.4}
           dagMode={view === 'web' ? 'lr' : undefined}
           dagLevelDistance={view === 'web' ? 85 : undefined}
           enableNodeDrag={view === 'web'}
           onNodeClick={onNodeClick}
           onNodeHover={(g) => view === 'hourglass' && setHoverId(g?.kind === 'reality' ? g.id : null)}
-          onBackgroundClick={() => (view === 'web' ? setWebFocus(null) : view === 'mindmap' ? setMmFocus(null) : setSelectedId(focus))}
+          onBackgroundClick={() => (view === 'web' ? setWebFocus(null) : setSelectedId(focus))}
           d3AlphaDecay={view === 'web' ? 0.03 : 0.05}
           cooldownTicks={Infinity}
           cooldownTime={view === 'web' ? 4000 : 1200}
@@ -1237,6 +1346,16 @@ export default function App() {
             <small>A short purple bar with a long gold one: it matters later. Long purple, short gold: the milestone washes it out.</small>
           </div>
         )}
+        {live && (
+          <div className="isolate-bar" role="status">
+            <span>
+              Isolated: <b>{tree.leaves.toLocaleString()}</b> of {fullTree.leaves.toLocaleString()} realities · {live.labels.join(' › ')}
+            </span>
+            <button className="chip" onClick={showAll}>
+              Show all
+            </button>
+          </div>
+        )}
         {card && (
           <section className={cardOpen ? 'answer-card' : 'answer-card folded'} aria-live="polite">
             <button className="answer-q" onClick={() => setCardOpen((o) => !o)} aria-expanded={cardOpen} title={cardOpen ? 'Fold the answer' : 'Open the answer'}>
@@ -1250,6 +1369,11 @@ export default function App() {
                   <p key={l} className="answer-line">{l}</p>
                 ))}
                 {focus !== tree.rootId && <p className="answer-scope">Within the branch you're in. Press Esc or tap Now to see the whole map.</p>}
+                {card.isolate && (
+                  <button className="chip answer-go isolate" onClick={() => isolateSet(card.isolate.ids, card.isolate.label)}>
+                    {card.isolate.button ?? `Isolate these ${card.isolate.ids.length.toLocaleString()}`} →
+                  </button>
+                )}
                 {card.target && tree.nodes[card.target.id] && (
                   <button
                     className="chip answer-go"
@@ -1285,16 +1409,23 @@ export default function App() {
         ) : (
           <div className="legend">
             {ARCHETYPE_ORDER.map((a) => (
-              <span key={a}>
+              <button
+                key={a}
+                className="legend-item"
+                title={`Isolate the realities that end ${ARCHETYPES[a].name}`}
+                onClick={() => isolateSet(Object.values(tree.nodes).filter((n) => !n.children.length && n.archetype === a).map((n) => n.id), `ends ${ARCHETYPES[a].name}`)}
+              >
                 <i style={{ background: ARCHETYPES[a].color, boxShadow: `0 0 8px ${ARCHETYPES[a].color}` }} />
                 {ARCHETYPES[a].name}
-              </span>
+              </button>
             ))}
             <span className="hint">
               {view === 'honeycomb'
                 ? 'One cell per reality, no gaps · wedge size = how many realities end that way · brightness = how likely each is · likeliest at the centre · click a cell'
                 : view === 'mindmap'
-                ? 'Every event, joined by what it makes more likely (teal) or less likely (red) · nearer the centre = earlier · click an event to trace it · hover a link to read it'
+                ? 'Your futures clustered into storylines · % = share of futures on each branch · click a storyline to isolate it, then switch layouts to trace it'
+                : view === 'terrain'
+                ? 'Across = shocks from outside · into the map = how hot it ran · height and colour = score for you · gold frame = the ends-well line · click a cliff to isolate it'
                 : view === 'hexagon'
                 ? 'Each facet = similar endings · neighbours are near-identical realities · the facet you look at opens up · click a facet to look there'
                 : view === 'fractal'
@@ -2215,11 +2346,11 @@ function FactorPanel({ web, id, onSelect, onHide }) {
 // ---------- what matters to you ----------
 // Where each priority is best seen, and why.
 const LOOK = {
-  money: [['fractal', 'where a small edge decides the upside'], ['galaxy', 'the rare big wins'], ['cone', 'how far the upside runs']],
-  fulfil: [['mindmap', 'what makes a good life here likelier'], ['hourglass', 'which first move leads there']],
-  calm: [['lanes', 'what leads to burnout'], ['coral', 'the dead ends to avoid']],
+  money: [['fractal', 'whether a small edge snowballs'], ['galaxy', 'the rare big wins'], ['cone', 'how far the upside runs']],
+  fulfil: [['mindmap', 'the storylines that lead somewhere good'], ['hourglass', 'which first move leads there']],
+  calm: [['terrain', 'where pressure tips you over a cliff'], ['lanes', 'what leads to burnout'], ['coral', 'the dead ends to avoid']],
   energy: [['coral', 'where futures break down'], ['lanes', 'what leads to burnout']],
-  security: [['cone', 'how bad the downside gets'], ['coral', 'the dead ends to avoid']],
+  security: [['terrain', 'how much pressure your plan can take'], ['cone', 'how bad the downside gets'], ['coral', 'the dead ends to avoid']],
 }
 const VIEW_NAME = Object.fromEntries(VIEWS.map(([k, n]) => [k, n]))
 

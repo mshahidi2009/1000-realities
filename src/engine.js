@@ -819,3 +819,83 @@ export function bottleneckEffects({ values, varDefs, toLevers, state, t0 = 0, ho
   const max = Math.max(1e-6, ...out.flatMap((o) => [o.before, o.after]))
   return out.map((o) => ({ ...o, before: o.before / max, after: o.after / max })).sort((a, b) => b.before + b.after - (a.before + a.after))
 }
+
+// ---------- isolating a set of realities ----------
+// Keep only the given endings and the paths that lead to them, with every share
+// re-based on what's left, so each layout and card reads the isolated set as a whole map.
+export function pruneTree(tree, keep) {
+  const mass = new Map()
+  for (const id of keep) {
+    const n = tree.nodes[id]
+    if (!n || n.children.length) continue
+    for (let cur = id; cur; cur = tree.nodes[cur].parent) mass.set(cur, (mass.get(cur) ?? 0) + n.p)
+  }
+  const tot = mass.get(tree.rootId)
+  if (!tot) return tree
+  const nodes = {}
+  for (const [id, m] of mass) {
+    const n = tree.nodes[id]
+    nodes[id] = { ...n, p: m / tot, localP: n.parent ? m / mass.get(n.parent) : 1, children: n.children.filter((c) => mass.has(c)) }
+  }
+  const leaves = Object.values(nodes).filter((n) => !n.children.length).length
+  return { ...tree, nodes, leaves, fullLeaves: tree.leaves }
+}
+
+// ---------- pressure from outside ----------
+// Events the world does to you, as opposed to bets you make: the "environmental stress" axis.
+export const OUTSIDE = new Set(['priceWar', 'copycat', 'incumbent', 'platform', 'compliance', 'obsolete', 'capitalDry', 'health', 'keyLoss', 'squeeze'])
+
+// ---------- sensitivity: does a small edge snowball or wash out? ----------
+// Run pairs of futures from the same point with the same luck, one of them nudged
+// 1% better (a little more money, runway, energy and fulfilment, a little less
+// stress). How far apart their scores drift, against how far apart they started,
+// is the amplification: under 1 the difference washes out, over 1 it snowballs.
+export function sensitivity({ levers, state, t0 = 0, horizon, seed, runs = 120, n = 20, milestones = [], nudge = 0.01 }) {
+  const v = normalise(levers)
+  const w = levers.__w
+  const times = fineTimes(t0, horizon, n)
+  const noop = () => {}
+  const eventChance = Math.min(0.9, 5 / n)
+  const run = (k, better) => {
+    const r = rngFor(seed, `sens:${t0}:${k}`)
+    const st = { ...state }
+    if (better) {
+      st.wealth *= 1 + nudge
+      st.runway += Math.max(0.5, Math.abs(st.runway) * nudge)
+      st.energy = Math.min(100, st.energy * (1 + nudge) + 0.5)
+      st.fulfil = Math.min(100, st.fulfil * (1 + nudge) + 0.5)
+      st.stress = Math.max(0, st.stress * (1 - nudge) - 0.5)
+    }
+    const sc = [scoreOf(st, times[0], w)]
+    for (let i = 1; i <= n; i++) {
+      const t = times[i]
+      const dt = t - times[i - 1]
+      drift(st, v, dt, t)
+      st.wealth *= Math.exp(0.05 * gauss(r) * Math.sqrt(dt))
+      st.fulfil += 2.2 * gauss(r) * Math.sqrt(dt)
+      st.stress += 2.2 * gauss(r) * Math.sqrt(dt)
+      if (r() < eventChance) {
+        const pool = eventWeights(v, st, t)
+        let roll = r() * pool.reduce((a, x) => a + x.w, 0)
+        let j = 0
+        while (j < pool.length - 1 && roll > pool[j].w) roll -= pool[j++].w
+        pool[j].e.apply(st, v, r, noop)
+      }
+      rules(st, v, t, r, noop)
+      for (const m of due(milestones, times[i - 1], t)) applyMilestone(st, m, t, noop)
+      settle(st)
+      sc.push(scoreOf(st, t, w))
+    }
+    return { sc, end: archetypeOf(st, times[n], v) }
+  }
+  const gap = new Array(n + 1).fill(0)
+  let flips = 0
+  for (let k = 0; k < runs; k++) {
+    const a = run(k, false)
+    const b = run(k, true)
+    for (let i = 0; i <= n; i++) gap[i] += Math.abs(b.sc[i] - a.sc[i]) / runs
+    if (a.end !== b.end) flips++
+  }
+  const start = Math.max(gap[0], 0.05)
+  return { times, gap, amp: gap.map((g) => g / start), flip: flips / runs, final: gap[n] / start }
+}

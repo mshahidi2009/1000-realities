@@ -227,7 +227,7 @@ const FAN = (4 * Math.PI) / 3 // 240°: a hexagon's worth of directions, minus t
 // of lying on one flat sheet. The front view is unchanged.
 const TILT = (55 * Math.PI) / 180
 
-export function buildFractal({ tree, ids, focus, selected }) {
+export function buildFractal({ tree, ids, focus, selected, sens }) {
   const { inside, leaves } = scopeOf(tree, ids, focus)
   const set = new Set(inside)
   const f = tree.nodes[focus]
@@ -287,6 +287,7 @@ export function buildFractal({ tree, ids, focus, selected }) {
       color: on && !isFocus ? (id === selected ? SOFT_END : SOFT_PATH) : dim(colorOf(n), bright), bright,
       val: isFocus ? 4 : id === selected ? 2 : on ? 1.6 : Math.max(0.12, (0.4 + 3 * rel) * shrink),
       hinge: tips.has(id) ? { label: tree.labels[n.depth] } : null, hingeWord: 'Tipping point',
+      sens: lvl === 1 ? sens?.kids?.[id] ?? null : null,
     })
     if (lvl >= 1 && lvl <= 2) shells.push({ x, y, z, r: len * 0.92, lvl, tip: tips.has(id) })
     // The same rule at every scale: fan the futures across 240°, pointing away from where we came from.
