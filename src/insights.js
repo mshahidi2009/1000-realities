@@ -3,11 +3,12 @@
 // layout is best at, from the part of the tree in view (the focus and below).
 //   answer(view, ctx) -> { q, head, lines[], target?: { id, label } } or null
 
-import { ARCHETYPES, ARCHETYPE_ORDER, pathTo, subtreeIds } from './engine.js'
+import { ARCHETYPES, ARCHETYPE_ORDER, GOOD_SCORE, pathTo, subtreeIds } from './engine.js'
 
-// The three endings most people would count as going well.
+// The endings that read as going well, by label (used to pick which lane to explain).
 export const GOOD = ['breakout', 'steady', 'freedom']
-const isGood = (a) => GOOD.includes(a)
+// Ending well *for this person*: a score of GOOD_SCORE+ on what they said matters, without breaking down.
+const isGood = (n) => Boolean(n) && n.archetype !== 'collapse' && n.score >= GOOD_SCORE
 
 const pct = (p) => `${Math.round(p * 100)}%`
 const oneIn = (p) => (p > 0.5 ? 'more likely than not' : `about 1 in ${Math.round(1 / Math.max(p, 1e-9)).toLocaleString()}`)
@@ -51,7 +52,17 @@ function scope(tree, focus) {
     const t = Object.values(m).reduce((a, b) => a + b, 0) || 1
     return Object.fromEntries(ARCHETYPE_ORDER.map((a) => [a, (m[a] ?? 0) / t]))
   }
-  const good = (id) => GOOD.reduce((s, a) => s + share(id)[a], 0)
+  // The share of futures under a node that end well for you.
+  const goodW = new Map()
+  for (const { n, w } of lw) {
+    if (!isGood(n)) continue
+    for (let cur = n.id; cur; cur = tree.nodes[cur].parent) {
+      goodW.set(cur, (goodW.get(cur) ?? 0) + w)
+      if (cur === focus) break
+    }
+  }
+  const total = (id) => Object.values(under.get(id) ?? {}).reduce((a, b) => a + b, 0) || 1
+  const good = (id) => (goodW.get(id) ?? 0) / total(id)
   return { ids, leaves: lw, path, share, good, f: tree.nodes[focus] }
 }
 
@@ -122,12 +133,12 @@ const swing = (tp) => `"${tp.hi.c.event.label}" ends ${tp.a ? name(tp.a) : 'well
 // When every future ends well, "ending well" can't tell paths apart: compare the best ending instead.
 function goalOf(sc, focus) {
   const sh = sc.share(focus)
-  const good = GOOD.reduce((s, a) => s + sh[a], 0)
+  const good = sc.good(focus)
   if (good > 0.03 && good < 0.97) return { test: isGood, word: 'good', share: (id) => sc.good(id) }
   const a = good >= 0.97 ? 'breakout' : 'stall'
   const k = sh[a] > 0.02 && sh[a] < 0.98 ? a : sorted(sh)[0]?.[0]
   const note = good >= 0.97 ? `Every future here ends well, so this compares ${name(k)} with the rest.` : `Almost nothing here ends well, so this compares ${name(k)} with the rest.`
-  return { test: (x) => x === k, word: name(k), share: (id) => sc.share(id)[k], note }
+  return { test: (n) => n.archetype === k, word: name(k), share: (id) => sc.share(id)[k], note }
 }
 
 // How often an event appears on the paths to an ending, vs on every other path.
@@ -174,13 +185,15 @@ function likely(view, { tree, focus }) {
   } else if (second) {
     lines.push(`Then ${name(second[0])} ${pct(second[1])}${third ? ` and ${name(third[0])} ${pct(third[1])}` : ''}.`)
   }
-  const good = GOOD.reduce((s, k) => s + sh[k], 0)
-  lines.push(`Good endings (Breakout, Steady, Freedom): ${pct(good)} · Burnout: ${pct(sh.collapse)}.`)
+  lines.push(`End well for you (${GOOD_SCORE}+ on what matters to you): ${pct(sc.good(focus))} · ${name('collapse')}: ${pct(sh.collapse)}.`)
+  const goodW = sc.leaves.filter(({ n }) => isGood(n)).reduce((a, x) => a + x.w, 0)
+  const hot = sc.leaves.filter(({ n }) => isGood(n) && n.strain).reduce((a, x) => a + x.w, 0)
+  if (goodW > 0 && hot / goodW >= 0.05) lines.push(`⚠ ${pct(hot / goodW)} of those are running hot: close to burnout despite the label.`)
   // Comparing the directions is the most useful thing a "how likely" view can say.
   const dirs = sc.f.depth === 0 ? sc.f.children.map((c) => tree.nodes[c]).filter((c) => c.direction != null) : []
   if (dirs.length > 1) {
     const g = dirs.map((d) => ({ d, g: sc.good(d.id) })).sort((x, y) => y.g - x.g)
-    lines.push(`Best odds of a good ending: ${tree.directions[g[0].d.direction]} (${pct(g[0].g)}), vs ${tree.directions[g.at(-1).d.direction]} (${pct(g.at(-1).g)}).`)
+    lines.push(`Best for what matters to you: ${tree.directions[g[0].d.direction]} (${pct(g[0].g)} end well), vs ${tree.directions[g.at(-1).d.direction]} (${pct(g.at(-1).g)}).`)
   }
   const top = sc.leaves.filter(({ n }) => n.archetype === a).sort((x, y) => y.w - x.w)[0]
   return {
@@ -215,7 +228,8 @@ function flow(view, { tree, focus }) {
   const last = tree.steps.length - 1
   const mid = Math.max(sc.f.depth + 1, Math.floor((sc.f.depth + last) / 2))
   if (mid >= last) return null
-  const at = (leaf) => sc.path(leaf).find((x) => x.depth === mid)?.archetype
+  const atNode = (leaf) => sc.path(leaf).find((x) => x.depth === mid)
+  const at = (leaf) => atNode(leaf)?.archetype
   const groups = {}
   let stay = 0
   for (const { n, w } of sc.leaves) {
@@ -238,8 +252,8 @@ function flow(view, { tree, focus }) {
   const word = view === 'braid' ? 'streams' : 'futures'
   const lines = []
   if (leak && leak.fr >= 0.1) lines.push(`Of the ${word} that look ${name(leak.a)} at ${tree.labels[mid]}, ${pct(leak.fr)} end ${name(leak.b)} by ${tree.labels[last]}.`)
-  const late = sc.leaves.filter(({ n }) => isGood(n.archetype) && !isGood(at(n))).reduce((s, x) => s + x.w, 0)
-  if (late >= 0.03) lines.push(`${pct(late)} of futures only turn good after ${tree.labels[mid]}: early looks aren't the verdict.`)
+  const late = sc.leaves.filter(({ n }) => isGood(n) && !isGood(atNode(n))).reduce((s, x) => s + x.w, 0)
+  if (late >= 0.03) lines.push(`${pct(late)} of futures only turn good for you after ${tree.labels[mid]}: early looks aren't the verdict.`)
   return { head: `${pct(stay)} of ${word} keep the outcome they show at ${tree.labels[mid]}.`, lines }
 }
 
@@ -276,10 +290,12 @@ function decided(view, { tree, focus }) {
       const e = Object.entries(after).sort((a, b) => b[1] - a[1])[0]
       if (d) lines.push(`Most break by ${tree.labels[d[0]]}${e ? `, usually right after "${e[0]}"` : ''}.`)
     }
+    const hot = sc.leaves.filter(({ n }) => n.strain).reduce((a, x) => a + x.w, 0)
+    if (hot >= 0.02) lines.push(`Another ${pct(hot)} haven't broken but are running hot (stress 70+ or energy 25 or less).`)
     if (tp) lines.push(`The sharpest hinge is at ${tree.labels[tp.n.depth]}: ${swing(tp)}.`)
     const worst = sc.leaves.filter(({ n }) => n.archetype === 'collapse').sort((a, b) => b.w - a.w)[0]
     return {
-      head: sh.collapse > 0 ? `${pct(sh.collapse)} of futures hit a dead end (Burnout / Collapse).` : 'No future on this map collapses.',
+      head: sh.collapse > 0 ? `${pct(sh.collapse)} of futures hit a dead end (${name('collapse')}).` : 'No future on this map collapses.',
       lines,
       target: worst ? { id: worst.n.id, label: 'Show the likeliest dead end' } : tp && { id: tp.n.id, label: 'Show the hinge' },
     }
@@ -364,13 +380,13 @@ function why(view, { tree, focus, web }) {
   }
   // Mind map: which event most raises, and most lowers, the odds of ending well.
   const goal = goalOf(sc, focus)
-  const rows = eventLift(tree, sc, (n) => goal.test(n.archetype))
+  const rows = eventLift(tree, sc, (n) => goal.test(n))
   if (!rows.length) return null
   const up = rows[0]
   const paths = goal.word === 'good' ? 'good paths' : `${goal.word} paths`
   // The event that most often sits on the other paths: compare every event, not just the common ones.
   const lines = []
-  const down = eventLift(tree, sc, (n) => !goal.test(n.archetype))[0]
+  const down = eventLift(tree, sc, (n) => !goal.test(n))[0]
   if (down && down.label !== up.label && down.a - down.b >= 0.05) lines.push(`The one that pulls away most: "${down.label}" (on ${pct(down.a)} of the other paths vs ${pct(down.b)} of ${paths}).`)
   if (goal.note) lines.push(goal.note)
   return { head: `The event that helps most: "${up.label}". It's on ${pct(up.a)} of ${paths} vs ${pct(up.b)} of the rest.`, lines }

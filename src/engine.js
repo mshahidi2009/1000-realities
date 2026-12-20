@@ -77,6 +77,52 @@ export const ARCHETYPES = {
 }
 export const ARCHETYPE_ORDER = ['breakout', 'steady', 'freedom', 'pivot', 'stall', 'collapse']
 
+// Each decision type names the six endings in its own words. The names live on
+// ARCHETYPES so every view picks them up; this swaps them in (and back out).
+const DEFAULT_NAMES = Object.fromEntries(Object.entries(ARCHETYPES).map(([k, a]) => [k, a.name]))
+export function setOutcomeNames(names = {}) {
+  for (const k of Object.keys(ARCHETYPES)) ARCHETYPES[k].name = names[k] ?? DEFAULT_NAMES[k]
+}
+
+// ---------- what matters to you ----------
+// Five things every reality carries, each read as 0..1 (1 = as good as it gets).
+// The user's weights turn them into one score out of 100, so "ending well" means
+// ending well by what this person cares about.
+export const CRITERIA = [
+  ['money', 'How the main measure grows'],
+  ['fulfil', 'Fulfilment'],
+  ['calm', 'Low stress'],
+  ['energy', 'Energy and health'],
+  ['security', 'Security (runway)'],
+]
+export const GOOD_SCORE = 60
+export function criteriaOf(s, t) {
+  return {
+    // ×1 against steady growth scores 0.5; four times steady growth scores 1.
+    money: clamp(0.5 + 0.25 * Math.log2(s.wealth / Math.exp(0.085 * t)), 0, 1),
+    // Read on the ranges that matter: fulfilment 80+, stress 20 or less, energy 80+
+    // and two years of runway score full marks; fulfilment 30, stress 80, energy 20
+    // and no runway score zero.
+    fulfil: clamp((s.fulfil - 30) / 50, 0, 1),
+    calm: clamp((80 - s.stress) / 60, 0, 1),
+    energy: clamp((s.energy - 20) / 60, 0, 1),
+    security: clamp(s.runway / 24, 0, 1),
+  }
+}
+export function scoreOf(s, t, w) {
+  const c = criteriaOf(s, t)
+  let tot = 0
+  let sum = 0
+  for (const [k] of CRITERIA) {
+    const wk = Math.max(0, w?.[k] ?? 20)
+    tot += wk
+    sum += wk * c[k]
+  }
+  return tot ? (100 * sum) / tot : 50
+}
+// Running hot: not broken yet, but close enough that the label alone would hide it.
+export const strainOf = (s) => !s.broken && (s.stress >= 70 || s.energy <= 25)
+
 // ---------- seeded randomness ----------
 
 function hashStr(str) {
@@ -273,11 +319,18 @@ function settle(s) {
 // The bars for "breakout" and "steady" rise with time, the way compounding
 // does: ×3 at six months is remarkable, ×3 after ten years is ordinary, and
 // over 30 years even steady growth multiplies many times.
-export function archetypeOf(s, t) {
+// The ending a reality shows. A breakdown comes first. A reality that is both a big
+// earner and calm and fulfilled is called whichever of the two the user weighs more,
+// and a pivot that has landed well counts as that good ending, not as a pivot.
+export function archetypeOf(s, t, v) {
   if (s.broken) return 'collapse'
+  const big = s.wealth >= 2.4 * Math.exp(0.1 * t)
+  const free = s.fulfil >= 62 && s.stress <= 48
+  const w = v?.__w
+  if (big && free) return (w?.money ?? 20) >= ((w?.fulfil ?? 20) + (w?.calm ?? 20)) / 2 ? 'breakout' : 'freedom'
+  if (big) return 'breakout'
+  if (free) return 'freedom'
   if (s.pivoted) return 'pivot'
-  if (s.wealth >= 2.4 * Math.exp(0.1 * t)) return 'breakout'
-  if (s.fulfil >= 62 && s.stress <= 48) return 'freedom'
   if (s.wealth >= Math.exp(0.085 * t)) return 'steady'
   return 'stall'
 }
@@ -423,7 +476,9 @@ export function grow(vars, seed, forks = {}, horizon = HORIZON.def, words = {}, 
       id, parent, depth, t: STEPS[depth], state, event, notes, p, localP, forked, stepP, pathP, direction,
       vol: state.n ? Math.sqrt(state.sq / state.n) : 0,
       vars: effVars, children: [],
-      archetype: depth === 0 ? 'origin' : archetypeOf(state, STEPS[depth]),
+      archetype: depth === 0 ? 'origin' : archetypeOf(state, STEPS[depth], effVars),
+      score: scoreOf(state, STEPS[depth], effVars?.__w),
+      strain: strainOf(state),
     }
     nodes[id] = node
     if (depth === STEPS.length - 1) return
@@ -556,7 +611,7 @@ export function simulate(tree, nodeId, seed, runs = 2000) {
         for (const m of due(tree.milestones ?? [], steps[d - 1], t)) applyMilestone(s, m, t, noop)
         settle(s)
       }
-      counts[archetypeOf(s, steps[last])] += 1
+      counts[archetypeOf(s, steps[last], v)] += 1
       ends.push(s.wealth)
     }
   }
@@ -713,7 +768,7 @@ export function trajectories({ levers, mix, state, t0 = 0, horizon, seed, runs =
     const sx = new Float32Array(n + 1)
     const arch = []
     const ev = [] // [event id, step] for every big event this run meets
-    w[0] = st.wealth; f[0] = st.fulfil; sx[0] = st.stress; arch.push(archetypeOf(st, times[0]))
+    w[0] = st.wealth; f[0] = st.fulfil; sx[0] = st.stress; arch.push(archetypeOf(st, times[0], v))
     for (let i = 1; i <= n; i++) {
       const t = times[i]
       const dt = t - times[i - 1]
@@ -732,7 +787,7 @@ export function trajectories({ levers, mix, state, t0 = 0, horizon, seed, runs =
       rules(st, v, t, r, noop)
       for (const m of due(milestones, times[i - 1], t)) applyMilestone(st, m, t, noop)
       settle(st)
-      w[i] = st.wealth; f[i] = st.fulfil; sx[i] = st.stress; arch.push(archetypeOf(st, t))
+      w[i] = st.wealth; f[i] = st.fulfil; sx[i] = st.stress; arch.push(archetypeOf(st, t, v))
     }
     out.push({ w, f, s: sx, arch, ev, end: arch[n], dir: options.length > 1 ? oi : null })
   }

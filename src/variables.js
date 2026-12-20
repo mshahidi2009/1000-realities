@@ -410,6 +410,29 @@ export const SCENARIO_TYPES = [
   })
 }
 
+// What each kind of decision usually cares about (the starting weights, which the
+// user can change), and the words for the six endings. Weights: how the main
+// measure grows, fulfilment, low stress, energy and health, security (runway).
+const W = (money, fulfil, calm, energy, security) => ({ money, fulfil, calm, energy, security })
+const N = (breakout, steady, freedom, pivot, stall, collapse) => ({ breakout, steady, freedom, pivot, stall, collapse })
+const TYPE_VALUES = {
+  business: [W(35, 15, 15, 10, 25), null],
+  career: [W(30, 25, 20, 10, 15), N('Career Breakout', 'Steady Climb', 'Quiet Freedom', 'New Direction', 'Plateau', 'Burnout')],
+  creative: [W(20, 40, 15, 15, 10), N('Breakthrough Work', 'Steady Body of Work', 'Creative Freedom', 'Reinvention', 'Stalled Out', 'Burnout')],
+  life: [W(20, 20, 20, 20, 20), N('The Leap Pays Off', 'Steady Progress', 'Quiet Freedom', 'Unexpected Turn', 'Drift', 'Burnout')],
+  relationship: [W(5, 40, 30, 15, 10), N('Thriving Together', 'Steady Partnership', 'Calm & Content', 'Reinvented', 'Drifting Apart', 'Breakdown')],
+  health: [W(5, 20, 30, 40, 5), N('Peak Shape', 'Steady Gains', 'Feeling Good', 'New Routine', 'Plateau', 'Burnout / Setback')],
+  study: [W(25, 30, 15, 10, 20), N('Door-Opening Win', 'Steady Advance', 'Fulfilling Path', 'Change of Course', 'Stalled', 'Burnout / Dropout')],
+  other: [W(20, 20, 20, 20, 20), null],
+}
+for (const t of SCENARIO_TYPES) {
+  const [weights, outcomes] = TYPE_VALUES[t.id] ?? TYPE_VALUES.other
+  t.weights = weights
+  t.outcomes = outcomes ?? {}
+}
+// The weights in force: the user's own, or the type's starting ones.
+export const weightsFor = (scenario, type) => ({ ...type.weights, ...(scenario?.weights ?? {}) })
+
 // Guess the kind of decision from how the user describes it.
 const TYPE_WORDS = [
   ['career', /\b(career|job|role|employer|freelanc|promot|resign|quit|hired|hiring|consult|lanes?)\w*/gi],

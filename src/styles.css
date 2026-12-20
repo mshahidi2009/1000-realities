@@ -412,3 +412,21 @@ input.text.inline { padding: 3px 6px; font-size: 12px; }
 /* A narrow map wraps the legend onto more lines: lift the card clear of it. */
 .stage { container-type: inline-size; }
 @container (max-width: 760px) { .answer-card { bottom: 112px; } }
+
+/* ---------- what matters to you ---------- */
+.values {
+  margin: 0 0 12px; padding: 10px 12px; border-radius: 10px;
+  background: rgba(255, 197, 61, 0.05); border: 1px solid rgba(255, 197, 61, 0.3);
+}
+.values .var-head label { color: #ffe2a0; font-weight: 650; }
+.values .var-head small { color: #8b94a8; font-size: 11px; }
+.value-row { display: grid; grid-template-columns: 1fr 1.2fr 34px; align-items: center; gap: 8px; margin: 4px 0; font-size: 12px; color: #c4cad8; }
+.value-row input[type='range'] { accent-color: #ffc53d; }
+.value-row output { text-align: right; color: #ffc53d; font-variant-numeric: tabular-nums; }
+.look { display: flex; flex-direction: column; gap: 5px; margin-top: 10px; }
+.look > span { color: #8b94a8; font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; }
+.look .chip { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; border-radius: 8px; text-align: left; white-space: normal; }
+.look .chip small { color: #7f8aa3; font-size: 11px; }
+.look .chip.on { border-color: #ffc53d; color: #ffe2a0; }
+.values .note { display: block; margin-top: 8px; color: #8b94a8; }
+.strain { margin: 0; padding: 8px 10px; border-radius: 8px; background: rgba(255, 77, 94, 0.08); border: 1px solid rgba(255, 77, 94, 0.35); color: #ffb3ba; font-size: 12px; }

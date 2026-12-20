@@ -24,6 +24,9 @@ import {
   pathTo,
   simulate,
   subtreeIds,
+  setOutcomeNames,
+  CRITERIA,
+  GOOD_SCORE,
 } from './engine.js'
 import {
   DIRECTION_TRAITS,
@@ -38,6 +41,7 @@ import {
   defaultScenario,
   defaultVars,
   directionLevers,
+  weightsFor,
   newDirection,
   resolveWords,
   suggestDirections,
@@ -172,6 +176,10 @@ export default function App() {
   // What the scenario is about: its name, its type, and the user's own wording.
   const [scenario, setScenario] = useState(initial.scenario)
   const words = useMemo(() => resolveWords(scenario, EVENTS), [scenario])
+  // The six endings take this kind of decision's own names, before anything draws them.
+  useMemo(() => setOutcomeNames(words.type.outcomes), [words.type])
+  // What matters to this person: scores every reality, so "ending well" is theirs.
+  const weights = useMemo(() => weightsFor(scenario, words.type), [scenario, words.type])
   const metric = words.metric
   const milestones = useMemo(
     () => (scenario.milestones ?? []).filter((m) => m.at > 0 && m.at <= horizon).sort((a, b) => a.at - b.at),
@@ -245,7 +253,7 @@ export default function App() {
   const tree = useMemo(() => {
     // Adversarial events ride along in every set of levers, so every branch and what-if feels them.
     const adv = adversityLevers(scenario.adversity)
-    const lev = (vals) => ({ ...toLevers(words, valuesFor(words, vals)), __adv: adv })
+    const lev = (vals) => ({ ...toLevers(words, valuesFor(words, vals)), __adv: adv, __w: weights })
     const forkLevers = Object.fromEntries(Object.entries(committed.forks).map(([id, f]) => [id, lev(f)]))
     const base = lev(committed.vars)
     // The directions the user is weighing: each is a first branch with its own levers.
@@ -253,7 +261,7 @@ export default function App() {
       .filter((d) => d.label.trim())
       .map((d) => ({ label: d.label.trim(), weight: d.lean ?? 50, levers: directionLevers(base, d.traits) }))
     return grow(base, seed, forkLevers, committed.horizon, words, milestones, { count: drawCount, directions })
-  }, [committed, seed, words, milestones, scenario.directions, drawCount, scenario.adversity])
+  }, [committed, seed, words, milestones, scenario.directions, drawCount, scenario.adversity, weights])
 
   // The variables as root drivers for the hourglass, in their section colours.
   const drivers = useMemo(() => {
@@ -932,6 +940,7 @@ export default function App() {
       return `<div class="tip"><b>${esc(tree.labels[n.depth])}</b> · ${esc(n.event.label)}<br>
         <span style="color:${a.color}">● ${esc(a.name)}</span><br>
         ${esc(words.metric)} ×${n.state.wealth.toFixed(1)} · Fulfilment ${n.state.fulfil.toFixed(0)} · Stress ${n.state.stress.toFixed(0)}<br>
+        <span style="color:#ffe2a0">For you: ${n.score.toFixed(0)}/100</span>${n.strain ? ' · <span style="color:#ff8a95">⚠ running hot</span>' : ''}<br>
         This step: ${pct(n.stepP)} likely${extra}${n.notes.length ? `<br><span style="color:#ff8a95">⚠ ${esc(n.notes[0].label)}</span>` : ''}</div>`
     },
     [tree, view, words, metric, treeData]
@@ -969,6 +978,12 @@ export default function App() {
     <div className={phone ? 'app phone' : 'app'} style={phone ? undefined : { gridTemplateColumns: `${lw}px 1fr ${rw}px` }}>
       {showVars ? (
         <VariablesPanel
+          weights={weights}
+          view={view}
+          onView={(v) => {
+            setView(v)
+            if (phone) setShowVars(false)
+          }}
           values={editingVars}
           onChange={setVar}
           groups={words.groups}
@@ -1550,7 +1565,7 @@ function DirectionCompare({ tree, onSelect, sameTraits }) {
   )
 }
 
-function VariablesPanel({ values, onChange, groups, words, scenario, onScenario, realities, phone, editingFork, onStopEditing, onHide, onReset, horizon, onHorizon, milestones, onMilestones }) {
+function VariablesPanel({ weights, view, onView, values, onChange, groups, words, scenario, onScenario, realities, phone, editingFork, onStopEditing, onHide, onReset, horizon, onHorizon, milestones, onMilestones }) {
   const [editWords, setEditWords] = useState(false)
   // The custom reality count being typed, before Grow commits it (null when not editing).
   const [customCount, setCustomCount] = useState(null)
@@ -1657,6 +1672,7 @@ function VariablesPanel({ values, onChange, groups, words, scenario, onScenario,
           <small className="note">{words.type.blurb} The variables below change with the type. Switch off any that do not apply, or add your own at the bottom.</small>
         </section>
       )}
+      <WhatMatters words={words} weights={weights} custom={Boolean(scenario.weights)} onScenario={onScenario} hasDirections={(scenario.directions ?? []).some((d) => d.label.trim())} view={view} onView={onView} />
       <section className="count" title="How many realities to grow and draw. Fewer is easier to read; 1,000 shows the full spread.">
         <div className="var-head">
           <label>Realities on the map</label>
@@ -2013,12 +2029,18 @@ function RealityPanel({ sameTraits, metric, tree, seed, nodeId, focusId, onSelec
       {n.depth === 0 && tree.directions.length > 0 && <DirectionCompare tree={tree} onSelect={onDrill} sameTraits={sameTraits} />}
 
       <div className="stats">
+        <Stat label="For you" value={`${n.score.toFixed(0)} / 100`} bar={n.score} color="#ffc53d" />
         <Stat label={metric} value={`×${n.state.wealth.toFixed(1)}`} />
         <Stat label="Fulfilment" value={n.state.fulfil.toFixed(0)} bar={n.state.fulfil} color="#2fe0b0" />
         <Stat label="Stress" value={n.state.stress.toFixed(0)} bar={n.state.stress} color="#ff4d5e" />
         <Stat label="Energy" value={n.state.energy.toFixed(0)} bar={n.state.energy} color="#ffc53d" />
         <Stat label="Runway" value={`${Math.max(0, n.state.runway).toFixed(0)} mo`} />
       </div>
+      {n.strain && (
+        <p className="strain">
+          ⚠ Running hot: stress {n.state.stress.toFixed(0)}, energy {n.state.energy.toFixed(0)}. Close to burnout, even though it shows as {ARCHETYPES[n.archetype].name}.
+        </p>
+      )}
 
       <div className="actions">
         {nodeId !== focusId && !isLeaf && (
@@ -2187,6 +2209,56 @@ function FactorPanel({ web, id, onSelect, onHide }) {
         </>
       )}
     </aside>
+  )
+}
+
+// ---------- what matters to you ----------
+// Where each priority is best seen, and why.
+const LOOK = {
+  money: [['fractal', 'where a small edge decides the upside'], ['galaxy', 'the rare big wins'], ['cone', 'how far the upside runs']],
+  fulfil: [['mindmap', 'what makes a good life here likelier'], ['hourglass', 'which first move leads there']],
+  calm: [['lanes', 'what leads to burnout'], ['coral', 'the dead ends to avoid']],
+  energy: [['coral', 'where futures break down'], ['lanes', 'what leads to burnout']],
+  security: [['cone', 'how bad the downside gets'], ['coral', 'the dead ends to avoid']],
+}
+const VIEW_NAME = Object.fromEntries(VIEWS.map(([k, n]) => [k, n]))
+
+function WhatMatters({ words, weights, custom, onScenario, hasDirections, view, onView }) {
+  const total = CRITERIA.reduce((a, [k]) => a + weights[k], 0) || 1
+  const ranked = [...CRITERIA].sort((a, b) => weights[b[0]] - weights[a[0]])
+  const picks = []
+  if (hasDirections) picks.push(['hourglass', 'which direction suits what matters to you'])
+  for (const [k] of ranked.slice(0, 2)) for (const x of LOOK[k]) if (!picks.some((p) => p[0] === x[0])) picks.push(x)
+  const set = (k, x) => onScenario((sc) => ({ ...sc, weights: { ...weights, [k]: x } }))
+  return (
+    <section className="values" title="Every reality gets a score out of 100 from these. A future ends well for you when it scores 60 or more.">
+      <div className="var-head">
+        <label>What matters to you</label>
+        <small>{custom ? 'Your weights' : `Usual for ${words.type.name.toLowerCase()}`}</small>
+      </div>
+      {CRITERIA.map(([k, label]) => (
+        <div className="value-row" key={k}>
+          <span>{k === 'money' ? words.metric : label}</span>
+          <input type="range" min={0} max={100} step={5} value={weights[k]} onChange={(e) => set(k, Number(e.target.value))} aria-label={`How much ${k === 'money' ? words.metric : label} matters`} />
+          <output>{Math.round((100 * weights[k]) / total)}%</output>
+        </div>
+      ))}
+      {custom && (
+        <button className="link small" onClick={() => onScenario((sc) => ({ ...sc, weights: null }))}>
+          Back to the usual weights
+        </button>
+      )}
+      <div className="look">
+        <span>Where to look</span>
+        {picks.slice(0, 3).map(([k, why]) => (
+          <button key={k} className={view === k ? 'chip on' : 'chip'} onClick={() => onView(k)} title={`${VIEW_NAME[k]}: ${why}`}>
+            {VIEW_NAME[k]}
+            <small>{why}</small>
+          </button>
+        ))}
+      </div>
+      <small className="note">A future ends well for you when it scores {GOOD_SCORE} or more out of 100 on these. The answer cards and Details use that score.</small>
+    </section>
   )
 }
 
