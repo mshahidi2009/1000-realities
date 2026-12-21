@@ -3,6 +3,7 @@ import ForceGraph3D from 'react-force-graph-3d'
 import SpriteText from 'three-spritetext'
 import * as THREE from 'three'
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
+import { QUESTIONS, boxChanged, boxOf, buildCompare, buildPossibilities, routeView, separate } from './layoutEngine.js'
 import {
   ARCHETYPES,
   ARCHETYPE_ORDER,
@@ -75,6 +76,8 @@ function loadLayout() {
 }
 
 const VIEWS = [
+  ['possibilities', 'Possibilities', 'Every ending on a sphere: likely, steady ones near the core, long shots and wild swings on the outer shell', '3D maps'],
+  ['compare', 'Compare', 'Your directions at opposite poles; each kind of ending sits nearest the one that makes it likelier', '3D maps'],
   ['strands', 'Strands', 'Similar realities bundled into one strand per archetype per step', '3D maps'],
   ['all', 'Every reality', 'All realities, faded by how unlikely they are', '3D maps'],
   ['cone', 'Cone', 'Cone of plausibility: best, most likely and worst cases over time', '3D maps'],
@@ -120,10 +123,14 @@ const AXES_VIEWS = ['strands', 'all', 'cone']
 const DEPTH_VIEWS = ['strands', 'all', 'cone', 'radial']
 const LAYOUTS = {
   radial: buildRadial, river: buildRiver, galaxy: buildGalaxy, lanes: buildLanes,
+  possibilities: buildPossibilities, compare: buildCompare,
   hexagon: buildHex, honeycomb: buildHoneycomb, mindmap: buildMindMap, fractal: buildFractal, coral: buildCoral, braid: buildBraid, hourglass: buildHourglass,
 }
 // Views drawn from fine-grained runs rather than the tree, and how many runs each uses.
 const RUN_VIEWS = { braid: 700, mindmap: 2000 }
+// Views whose dots float freely in space: no two may overlap. The diagrams (honeycomb,
+// river, lanes, braid) and the hex eye pack their shapes exactly, so they are left alone.
+const COLLIDE_VIEWS = ['possibilities', 'compare', 'galaxy', 'radial', 'fractal', 'coral']
 const ANIM_MS = 450
 
 const pct = (p) => (p >= 0.1 ? `${(p * 100).toFixed(0)}%` : p >= 0.001 ? `${(p * 100).toFixed(1)}%` : `${(p * 100).toFixed(2)}%`)
@@ -133,11 +140,11 @@ const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
 function loadSaved() {
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY))
-    if (saved?.vars) return { vars: { ...defaultVars(), ...saved.vars }, seed: saved.seed ?? 1, forks: saved.forks ?? {}, zMode: saved.zMode ?? 'fulfil', horizon: saved.horizon ?? HORIZON.def, view: VIEW_KEYS.includes(saved.view) ? saved.view : 'strands', scenario: { ...defaultScenario(), ...saved.scenario } }
+    if (saved?.vars) return { vars: { ...defaultVars(), ...saved.vars }, seed: saved.seed ?? 1, forks: saved.forks ?? {}, zMode: saved.zMode ?? 'fulfil', horizon: saved.horizon ?? HORIZON.def, view: VIEW_KEYS.includes(saved.view) ? saved.view : 'strands', question: saved.question ?? 'auto', scenario: { ...defaultScenario(), ...saved.scenario } }
   } catch {
     /* start fresh */
   }
-  return { vars: defaultVars(), seed: 1, forks: {}, zMode: 'fulfil', horizon: HORIZON.def, view: 'strands', scenario: defaultScenario() }
+  return { vars: defaultVars(), seed: 1, forks: {}, zMode: 'fulfil', horizon: HORIZON.def, view: 'possibilities', question: 'auto', scenario: defaultScenario() }
 }
 
 // If a node vanished (say a what-if was removed), fall back to its nearest surviving ancestor.
@@ -154,6 +161,8 @@ export default function App() {
   const [zMode, setZMode] = useState(initial.zMode)
   const [horizon, setHorizon] = useState(initial.horizon)
   const [view, setView] = useState(initial.view)
+  // The question being asked picks the view (the layout router); the Layout menu can still override it.
+  const [question, setQuestion] = useState(initial.question)
   const [webFocus, setWebFocus] = useState(null)
   // What the scenario is about: its name, its type, and the user's own wording.
   const [scenario, setScenario] = useState(initial.scenario)
@@ -184,8 +193,8 @@ export default function App() {
   }, [vars, forks, horizon])
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ vars, forks, seed, zMode, horizon, view, scenario }))
-  }, [vars, forks, seed, zMode, horizon, view, scenario])
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ vars, forks, seed, zMode, horizon, view, question, scenario }))
+  }, [vars, forks, seed, zMode, horizon, view, question, scenario])
 
   useEffect(() => {
     document.title = scenario.name.trim() ? `${scenario.name.trim()} · 1000 Realities` : '1000 Realities'
@@ -255,6 +264,24 @@ export default function App() {
     })
   }
 
+  // Frame a box without swinging the camera round: keep the direction you are looking
+  // from, move the target to the box's centre and stand back just far enough to see it all.
+  const lastBox = useRef(null)
+  const frameBox = (box, ms) => {
+    const fg = fgRef.current
+    if (!fg || !box) return
+    const cam = fg.camera()
+    const target = fg.controls().target
+    const dir = cam.position.clone().sub(target)
+    if (dir.lengthSq() < 1e-6) dir.set(0, 0, 1)
+    dir.normalize()
+    const vfov = THREE.MathUtils.degToRad(cam.fov) / 2
+    const hfov = Math.atan(Math.tan(vfov) * cam.aspect)
+    const d = (box.radius * 1.12) / Math.sin(Math.min(vfov, hfov))
+    const c = box.center
+    fg.cameraPosition({ x: c.x + dir.x * d, y: c.y + dir.y * d, z: c.z + dir.z * d }, c, ms)
+  }
+
   // Sprouting: after a reroll or a new what-if, the branch grows out one step at a time.
   useEffect(() => {
     if (sprout.depth >= tree.steps.length - 1) {
@@ -309,8 +336,11 @@ export default function App() {
   useEffect(() => setMmFocus(null), [view, focus, tree])
   const treeData = useMemo(() => {
     if (view === 'web') return null
-    if (LAYOUTS[view]) return LAYOUTS[view]({ tree, ids: visibleIds, focus, selected, zMode, traj, metric, milestones, drivers, mmFocus })
-    return buildTreeView({ tree, ids: visibleIds, focus, selected, zMode, mode: view })
+    const data = LAYOUTS[view]
+      ? LAYOUTS[view]({ tree, ids: visibleIds, focus, selected, zMode, traj, metric, milestones, drivers, mmFocus })
+      : buildTreeView({ tree, ids: visibleIds, focus, selected, zMode, mode: view })
+    if (COLLIDE_VIEWS.includes(view)) separate(data.nodes)
+    return data
   }, [tree, visibleIds, focus, selected, zMode, view, traj, metric, milestones, drivers, mmFocus])
 
   // Mind map links, read out in plain words.
@@ -393,13 +423,23 @@ export default function App() {
   const webLit = useMemo(() => (webFocus && web.nodes.some((n) => n.id === webFocus) ? webNeighbourhood(web, webFocus) : null), [web, webFocus])
 
   // Live morphing: each node glides from where it was to where it now belongs.
+  // Where each node is drawn right now, even mid-glide, so a slider dragged again
+  // before a glide ends turns the node smoothly toward its new place instead of jumping.
   const prevPos = useRef(new Map())
   const graphData = useMemo(() => {
     if (view === 'web') return web
     const nodes = treeData.nodes.map((nd) => {
       const o = { ...nd, fx: nd.x, fy: nd.y, fz: nd.z, tx: nd.x, ty: nd.y, tz: nd.z }
-      const prev = prevPos.current.get(nd.id)
-      if (prev && (prev.x !== nd.x || prev.y !== nd.y || prev.z !== nd.z)) {
+      const live = prevPos.current.get(nd.id)
+      const prev = live ? { x: live.fx ?? live.x, y: live.fy ?? live.y, z: live.fz ?? live.z } : null
+      // A node new to the map grows out of the reality it stands for, if that is on screen.
+      const born = !prev && nd.spawn ? prevPos.current.get(nd.spawn) : null
+      if (born) {
+        o.from = { x: born.fx ?? born.x, y: born.fy ?? born.y, z: born.fz ?? born.z }
+        o.x = o.fx = o.from.x
+        o.y = o.fy = o.from.y
+        o.z = o.fz = o.from.z
+      } else if (prev && (prev.x !== nd.x || prev.y !== nd.y || prev.z !== nd.z)) {
         o.from = prev
         o.x = o.fx = prev.x
         o.y = o.fy = prev.y
@@ -413,7 +453,13 @@ export default function App() {
   useEffect(() => {
     if (view === 'web') return
     const moving = graphData.nodes.filter((n) => n.from)
-    graphData.nodes.forEach((n) => prevPos.current.set(n.id, { x: n.tx, y: n.ty, z: n.tz }))
+    prevPos.current = new Map(graphData.nodes.map((n) => [n.id, n]))
+    // Keep the shape framed as it grows, shrinks or drifts, gliding the camera with the
+    // nodes and keeping the angle you were looking from. A view change or a drill-in
+    // does its own fit.
+    const box = boxOf(graphData.nodes)
+    if (!fitOnStop.current && lastBox.current && boxChanged(lastBox.current, box)) frameBox(box, ANIM_MS + 300)
+    lastBox.current = box
     if (!moving.length) return
     let raf
     const t0 = performance.now()
@@ -435,6 +481,20 @@ export default function App() {
   useEffect(() => {
     fitOnStop.current = true
   }, [view])
+
+  // The layout router: asking a different question moves to the view that answers it.
+  // On "Pick for me", gaining or losing a second direction switches between Compare and Possibilities.
+  const canCompare = tree.directions.length >= 2
+  const routed = useRef(canCompare)
+  useEffect(() => {
+    if (routed.current === canCompare) return
+    routed.current = canCompare
+    if (question === 'auto') setView(routeView('auto', tree))
+  }, [canCompare, question, tree])
+  const askQuestion = (q) => {
+    setQuestion(q)
+    setView(routeView(q, tree))
+  }
 
   // The cone of plausibility, drawn into the scene in Cone view.
   const cone = useMemo(
@@ -557,6 +617,11 @@ export default function App() {
         return
       }
       if (g.kind === 'driver' || g.kind === 'axis') return
+      // A direction's pole: look at that direction alone.
+      if (g.kind === 'pole') {
+        if (g.dirId) drillTo(g.dirId)
+        return
+      }
       if (g.kind?.startsWith('mm')) {
         setMmFocus((f) => (f === g.id ? null : g.id))
         return
@@ -717,6 +782,26 @@ export default function App() {
         sp.position.y = g.labelY
         return sp
       }
+      if (g.kind === 'pole') {
+        const grp = new THREE.Group()
+        const name = sprite(g.label, 7, underGlow(g.color), 'rgba(6,9,18,0.85)')
+        name.fontWeight = '600'
+        name.padding = 3
+        name.borderWidth = 0.5
+        name.borderRadius = 4
+        name.borderColor = underGlow(g.color, 0.22)
+        name.material.depthTest = false
+        name.renderOrder = 10
+        name.position.y = 16
+        grp.add(name)
+        if (g.summary) {
+          const sub = sprite(g.summary, 4.2, '#aab3c5', 'rgba(6,9,18,0.7)')
+          sub.position.y = -11
+          grp.add(sub)
+        }
+        return grp
+      }
+      if (g.kind === 'cmpBin') return null
       if (g.kind === 'laneHead') {
         const sp = sprite(g.label, 4.4, dim(g.color, 0.9))
         sp.position.x = -8 - g.label.length * 1.2
@@ -841,6 +926,24 @@ export default function App() {
           ${g.choice ? `Set to ${esc(g.choice)}` : `Set to ${g.value} of 100`}<br><span style="color:#7f8aa3">A root driver: it shapes which events happen below the waist</span></div>`
       }
       if (g.kind === 'axis') return ''
+      if (g.kind === 'pole') {
+        if (!g.dirId) return `<div class="tip"><b style="color:${g.color}">${esc(g.label)}</b><br>Endings nearer this pole lean toward ${esc(g.summary)}</div>`
+        const rows = ARCHETYPE_ORDER.filter((a) => g.byArchetype[a])
+          .map((a) => `<span style="color:${ARCHETYPES[a].color}">${ARCHETYPES[a].name} ${pct(g.byArchetype[a])}</span>`)
+          .join('<br>')
+        return `<div class="tip"><b style="color:${g.color}">${esc(g.label)}</b><br>${rows}<br><span style="color:#7f8aa3">Click to look at this direction alone</span></div>`
+      }
+      if (g.kind === 'cmpBin') {
+        const a = ARCHETYPES[g.archetype]
+        const lean = g.aff
+          .map((x, i) => [x, i])
+          .sort((x, y) => y[0] - x[0])
+          .map(([x, i]) => `<span style="color:${DIR_COLORS[i % DIR_COLORS.length]}">${esc(tree.directions[i])} ${Math.round(x * 100)}%</span>`)
+          .join(' · ')
+        return `<div class="tip"><b style="color:${a.color}">${esc(a.name)}</b> · ${esc(metric)} about ×${g.wealth.toFixed(1)}<br>
+          ${g.count.toLocaleString()} realities · ${pct(g.share)} of this map<br>Which direction it comes from (as if equally favoured): ${lean}<br>
+          <span style="color:#7f8aa3">Click to see its most likely reality</span></div>`
+      }
       if (g.kind === 'combLabel') return `<div class="tip"><b style="color:${ARCHETYPES[g.archetype].color}">${esc(g.label)}</b><br><span style="color:#7f8aa3">Click to see its most likely reality</span></div>`
       if (g.kind === 'hex') {
         const tot = Object.values(g.mix).reduce((a, b) => a + b, 0)
@@ -971,7 +1074,7 @@ export default function App() {
           linkDirectionalParticles={view === 'web' ? (l) => (webLinkLit(l) && webLit ? 2 : 0) : view === 'mindmap' ? (l) => (mmFocus && l.arrow ? 2 : 0) : 0}
           linkDirectionalArrowLength={view === 'mindmap' ? (l) => (l.arrow ? 3.5 : 0) : 0}
           linkDirectionalArrowRelPos={0.94}
-          linkCurvature={view === 'mindmap' ? 0.22 : 0}
+          linkCurvature={view === 'mindmap' ? 0.22 : view === 'compare' ? 0.28 : 0}
           linkLabel={view === 'mindmap' ? mmLinkLabel : undefined}
           linkDirectionalParticleWidth={1.4}
           dagMode={view === 'web' ? 'lr' : undefined}
@@ -1036,6 +1139,16 @@ export default function App() {
             </nav>
           )}
           <div className="toggles">
+            <label className="chip select layout" title={QUESTIONS.find((q) => q.id === question)?.blurb}>
+              Asking:
+              <select value={question} onChange={(e) => askQuestion(e.target.value)}>
+                {QUESTIONS.map((q) => (
+                  <option key={q.id} value={q.id}>
+                    {q.name}
+                  </option>
+                ))}
+              </select>
+            </label>
             <label className="chip select layout" title={VIEWS.find(([k]) => k === view)?.[2]}>
               Layout:
               <select value={view} onChange={(e) => setView(e.target.value)}>
@@ -1178,7 +1291,15 @@ export default function App() {
               </span>
             ))}
             <span className="hint">
-              {view === 'honeycomb'
+              {view === 'possibilities'
+                ? 'Each dot is one ending · near the core = likely and steady · outer shell = long shots and wild swings · each band is one kind of ending · click a dot or a name'
+                : view === 'compare'
+                ? treeData?.compare === 'directions'
+                  ? 'Each star is a kind of ending · it sits nearest the direction that makes it likelier · height = upside · size = how common · click a pole to look at one direction'
+                  : treeData?.fromDirection
+                    ? 'Directions can only be compared from Now: go back up to see them side by side · meanwhile, the trade-off between upside and wellbeing'
+                    : 'Add two or more directions to compare them head to head · meanwhile, the trade-off: left leans to upside, right to wellbeing, higher is better on both'
+                : view === 'honeycomb'
                 ? 'One cell per reality, no gaps · wedge size = how many realities end that way · brightness = how likely each is · likeliest at the centre · click a cell'
                 : view === 'mindmap'
                 ? 'Every event, joined by what it makes more likely (teal) or less likely (red) · nearer the centre = earlier · click an event to trace it · hover a link to read it'

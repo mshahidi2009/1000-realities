@@ -23,6 +23,19 @@ or venture, and watch about 1,000 realities grow over the horizon you choose, as
 - **What-if fork**: pin any node, flip variables for that branch only, and watch
   new sub-realities sprout (six branches per step below the fork).
 - **Reroll fate**: same variables, different luck.
+- **Asking** (top bar): pick the question and the map switches to the view that answers it.
+  *What could happen?* opens Possibilities, *How does it unfold?* opens Strands, *What drives
+  what?* opens the Mind map, and *Which option?* opens Compare. *Pick for me* chooses Compare
+  once you have two directions, and Possibilities otherwise.
+- **Possibilities**: every ending on a Fibonacci sphere. Likely, steady endings sit near the
+  core, and long shots and wild swings sit on the outer shell. Each kind of ending takes its
+  own band, with the commonest kind at the top.
+- **Compare**: your directions sit at opposite poles. Each kind of ending sits nearest the
+  direction that makes it likelier, as if both were equally favoured. With fewer than two
+  directions, it shows the trade-off between upside and wellbeing instead.
+- **Calm movement**: nodes glide to their new places, and they turn smoothly if you move a
+  slider again mid-glide. In the views where dots float freely, no two overlap. The camera
+  keeps the shape framed as it grows or shrinks, without changing your viewing angle.
 
 Everything is deterministic: the same variables, seed and forks always grow the same tree.
 Settings are saved in the browser (localStorage).
@@ -31,6 +44,8 @@ Settings are saved in the browser (localStorage).
 
 - `src/variables.js`: the variable definitions
 - `src/engine.js`: the simulation (events, drift, traps, archetypes)
+- `src/layoutEngine.js`: the layout router, Possibilities and Compare, and the shared
+  anti-clutter rules (no overlaps, framing)
 - `src/App.jsx`: the 3D view and panels (react-force-graph-3d + three.js bloom)
 
 ## Run
