@@ -306,3 +306,149 @@ input.text.inline { padding: 3px 6px; font-size: 12px; }
 .chip.seg button:hover:not(.on):not(:disabled) { background: rgba(255, 255, 255, 0.08); }
 .chip.seg button.on { background: #ffc53d; color: #1a1406; font-weight: 650; }
 .chip.seg button:disabled { opacity: 0.4; cursor: not-allowed; }
+
+/* Adversarial events in the scenario section */
+.adversity { margin-top: 12px; display: flex; flex-direction: column; gap: 6px; }
+.adv-row { border: 1px solid #3a2730; border-left: 3px solid #fb7185; border-radius: 0 8px 8px 0; padding: 8px 9px; background: rgba(251, 113, 133, 0.04); }
+.adv-row .dir-top i { background: #fb7185; }
+.adv-kinds { display: flex; gap: 4px; margin: 2px 0 6px; }
+.adv-kinds button { flex: 1; padding: 3px 0; border-radius: 6px; font-size: 12px; background: #121828; border: 1px solid #262e44; color: #aab3c5; cursor: pointer; }
+.adv-kinds button.on { background: #fb7185; border-color: #fb7185; color: #1f0a10; font-weight: 650; }
+.adversity .presets { margin-top: 2px; }
+.adv-row input[type='range'] { accent-color: #fb7185; }
+.adv-row input.text:focus { border-color: #fb7185; }
+
+/* A new decision type's variable sections fade in one after another */
+@keyframes group-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.var-group { animation: group-in 0.35s ease-out both; }
+.sc-guess { display: flex; align-items: center; gap: 8px; font-size: 12px; color: #aab3c5; margin-top: 6px; }
+.sc-guess b { color: #e6e9f0; font-weight: 600; }
+.sc-guess .chip { font-size: 11.5px; padding: 3px 10px; }
+.scenario .sc-actions { margin: 8px 0 2px; }
+
+/* Custom reality count */
+.count .presets button { flex: 1; }
+.count-custom { display: flex; gap: 6px; margin-top: 6px; }
+.count-custom input { flex: 1; min-width: 0; }
+.count-custom .chip { padding: 4px 14px; }
+
+/* ---------- phones: the map fills the screen, panels slide up as sheets ---------- */
+.app { height: 100dvh; }
+.panel { height: 100dvh; }
+.app.phone { display: block; }
+.app.phone .stage { height: 100dvh; }
+.app.phone .panel {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 20;
+  border: 1px solid #262e44; border-bottom: 0; border-radius: 16px 16px 0 0;
+  padding: 0 14px calc(20px + env(safe-area-inset-bottom));
+  box-shadow: 0 -12px 40px rgba(0, 0, 0, 0.55);
+  animation: sheet-in 0.25s ease-out both;
+  overscroll-behavior: contain;
+}
+.app.phone .panel.left { height: 82dvh; }
+.app.phone .panel.right { height: 58dvh; }
+@keyframes sheet-in { from { transform: translateY(40px); opacity: 0; } to { transform: none; opacity: 1; } }
+/* A grab bar and a header that stays put while the sheet scrolls. */
+.app.phone .panel-head {
+  position: sticky; top: 0; z-index: 2; background: #0b0f1a;
+  padding: 18px 0 10px; margin-bottom: 4px;
+}
+.app.phone .panel-head::before {
+  content: ''; position: absolute; top: 7px; left: 50%; width: 38px; height: 4px; margin-left: -19px;
+  border-radius: 2px; background: #2f3850;
+}
+.app.phone .panel-head .icon { width: 34px; height: 34px; font-size: 0; }
+.app.phone .panel-head .icon::before { content: '✕'; font-size: 14px; }
+
+.app.phone .topbar {
+  top: calc(8px + env(safe-area-inset-top)); left: calc(8px + env(safe-area-inset-left)); right: calc(8px + env(safe-area-inset-right));
+  flex-wrap: wrap; gap: 6px;
+}
+.app.phone .chip.more { margin-left: auto; min-width: 40px; font-size: 15px; line-height: 1; }
+.app.phone .chip.more.on { color: #fff; border-color: #48526e; }
+/* The trail and direction chips get their own rows and scroll sideways. */
+.app.phone .trail { order: 5; flex: 1 0 100%; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+.app.phone .dir-chips { order: 6; flex: 1 0 100%; margin: 0; }
+.app.phone .toggles {
+  order: 4; flex: 1 0 100%; justify-content: flex-start;
+  background: rgba(8, 11, 20, 0.94); border: 1px solid #262e44; border-radius: 12px; padding: 8px;
+}
+.app.phone .toggles.folded { display: none; }
+.app.phone .legend { bottom: calc(8px + env(safe-area-inset-bottom)); font-size: 11px; gap: 3px 10px; }
+.app.phone .legend .hint { display: none; }
+.app.phone .effects-card { top: auto; bottom: calc(56px + env(safe-area-inset-bottom)); left: 8px; width: calc(100% - 16px); }
+.app.phone .slice-card { top: auto; bottom: calc(56px + env(safe-area-inset-bottom)); right: 8px; width: 190px; }
+
+/* Touch screens: thumb-sized targets. */
+@media (pointer: coarse) {
+  .chip, .crumb { padding: 7px 13px; }
+  .seg button, .chip.seg button { padding: 6px 12px; }
+  .presets button, .adv-kinds button { padding: 7px 0; }
+  .pills button { padding: 6px 12px; }
+  .switch { width: 34px; height: 20px; }
+  .switch::after { width: 14px; height: 14px; top: 2px; left: 2px; }
+  .switch.on::after { left: 16px; }
+  input[type='range'] { height: 28px; }
+}
+
+/* ---------- answer card: what this layout found ---------- */
+.answer-card {
+  position: absolute; left: 12px; bottom: 84px; width: min(380px, calc(100% - 24px)); z-index: 4;
+  background: rgba(10, 14, 26, 0.9); border: 1px solid #2c3350; border-left: 3px solid #ffc53d; border-radius: 0 10px 10px 0;
+  padding: 9px 12px 10px; backdrop-filter: blur(6px); animation: group-in 0.3s ease-out both;
+}
+.answer-q {
+  display: flex; width: 100%; align-items: center; gap: 8px; background: none; border: 0; padding: 0; margin-bottom: 4px;
+  color: #ffe2a0; font-size: 11px; text-transform: uppercase; letter-spacing: 0.07em; font-weight: 650; text-align: left;
+}
+.answer-q i { margin-left: auto; font-style: normal; color: #8b94a8; font-size: 14px; }
+.answer-head { margin: 0; font-size: 13.5px; font-weight: 620; color: #eef1f7; line-height: 1.4; }
+.answer-line { margin: 5px 0 0; color: #aab3c5; font-size: 12.5px; line-height: 1.45; }
+.answer-scope { margin: 6px 0 0; color: #6f7890; font-size: 11px; }
+.answer-go { margin-top: 8px; font-size: 12px; border-color: rgba(255, 197, 61, 0.45); color: #ffe2a0; }
+.answer-card.folded .answer-head { font-size: 12.5px; }
+.app.phone .answer-card { left: 8px; bottom: calc(52px + env(safe-area-inset-bottom)); width: calc(100% - 16px); }
+.app.phone .effects-card, .app.phone .slice-card { top: 150px; bottom: auto; }
+/* A narrow map wraps the legend onto more lines: lift the card clear of it. */
+.stage { container-type: inline-size; }
+@container (max-width: 760px) { .answer-card { bottom: 112px; } }
+
+/* ---------- what matters to you ---------- */
+.values {
+  margin: 0 0 12px; padding: 10px 12px; border-radius: 10px;
+  background: rgba(255, 197, 61, 0.05); border: 1px solid rgba(255, 197, 61, 0.3);
+}
+.values .var-head label { color: #ffe2a0; font-weight: 650; }
+.values .var-head small { color: #8b94a8; font-size: 11px; }
+.value-row { display: grid; grid-template-columns: 1fr 1.2fr 34px; align-items: center; gap: 8px; margin: 4px 0; font-size: 12px; color: #c4cad8; }
+.value-row input[type='range'] { accent-color: #ffc53d; }
+.value-row output { text-align: right; color: #ffc53d; font-variant-numeric: tabular-nums; }
+.look { display: flex; flex-direction: column; gap: 5px; margin-top: 10px; }
+.look > span { color: #8b94a8; font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; }
+.look .chip { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; border-radius: 8px; text-align: left; white-space: normal; }
+.look .chip small { color: #7f8aa3; font-size: 11px; }
+.look .chip.on { border-color: #ffc53d; color: #ffe2a0; }
+.values .note { display: block; margin-top: 8px; color: #8b94a8; }
+.strain { margin: 0; padding: 8px 10px; border-radius: 8px; background: rgba(255, 77, 94, 0.08); border: 1px solid rgba(255, 77, 94, 0.35); color: #ffb3ba; font-size: 12px; }
+
+/* ---------- isolating realities across layouts ---------- */
+.legend .legend-item {
+  pointer-events: auto; display: inline-flex; align-items: center; gap: 6px; background: none; border: 0; padding: 2px 4px;
+  margin: -2px -4px; border-radius: 6px; color: inherit; font: inherit; cursor: pointer;
+}
+.legend .legend-item:hover { background: rgba(255, 255, 255, 0.06); color: #fff; }
+.legend .legend-item i { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+.isolate-bar {
+  position: absolute; left: 50%; top: 92px; transform: translateX(-50%); z-index: 4; max-width: calc(100% - 24px);
+  display: flex; align-items: center; gap: 10px; padding: 6px 8px 6px 14px; border-radius: 999px;
+  background: rgba(40, 18, 60, 0.92); border: 1px solid #b26bff; color: #e3c8ff; font-size: 12.5px;
+}
+.isolate-bar b { color: #fff; }
+.isolate-bar .chip { padding: 3px 12px; }
+.answer-go.isolate { border-color: rgba(178, 107, 255, 0.6); color: #e3c8ff; margin-right: 6px; }
+.app.phone .isolate-bar {
+  top: calc(126px + env(safe-area-inset-top)); left: 8px; right: 8px; max-width: none; transform: none;
+  padding: 5px 6px 5px 12px; border-radius: 12px;
+}
+.app.phone .isolate-bar > span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.app.phone .isolate-bar .chip { flex: none; }

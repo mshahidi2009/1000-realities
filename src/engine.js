@@ -44,7 +44,8 @@ export function branchPlan(target, steps = STEP_FRACTIONS.length - 1, first = 0)
   const walk = (prefix, min) => {
     if (prefix.length === free) {
       const prod = prefix.reduce((a, b) => a * b, 1)
-      const score = Math.abs(Math.log(prod / goal)) + 0.03 * (Math.max(...prefix, 1) - Math.min(...prefix, 1))
+      // Closest count first; then the gentlest branching; then, on a tie, the fewest steps that do not split at all.
+      const score = Math.abs(Math.log(prod / goal)) + 0.03 * (Math.max(...prefix, 1) - Math.min(...prefix, 1)) + 0.001 * prefix.filter((b) => b === 1).length
       if (!best || score < best.score) best = { score, plan: prefix }
       return
     }
@@ -54,6 +55,10 @@ export function branchPlan(target, steps = STEP_FRACTIONS.length - 1, first = 0)
   return first ? [first, ...best.plan] : best.plan
 }
 export const REALITY_COUNTS = [10, 100, 1000]
+// A custom count: any whole number in this range. Past SLOW_COUNT the 3D map can stutter.
+export const COUNT_RANGE = { min: 2, max: 3000 }
+export const SLOW_COUNT = 1500
+export const clampCount = (x) => Math.max(COUNT_RANGE.min, Math.min(COUNT_RANGE.max, Math.round(Number(x) || 0)))
 
 export const ARCHETYPES = {
   origin: { name: 'Now', color: '#e8ecf5', reflection: 'Every branch starts from the same point. Only the choices differ.' },
@@ -71,6 +76,52 @@ export const ARCHETYPES = {
     reflection: 'Every system has a breaking point. The question is whether you priced it in.' },
 }
 export const ARCHETYPE_ORDER = ['breakout', 'steady', 'freedom', 'pivot', 'stall', 'collapse']
+
+// Each decision type names the six endings in its own words. The names live on
+// ARCHETYPES so every view picks them up; this swaps them in (and back out).
+const DEFAULT_NAMES = Object.fromEntries(Object.entries(ARCHETYPES).map(([k, a]) => [k, a.name]))
+export function setOutcomeNames(names = {}) {
+  for (const k of Object.keys(ARCHETYPES)) ARCHETYPES[k].name = names[k] ?? DEFAULT_NAMES[k]
+}
+
+// ---------- what matters to you ----------
+// Five things every reality carries, each read as 0..1 (1 = as good as it gets).
+// The user's weights turn them into one score out of 100, so "ending well" means
+// ending well by what this person cares about.
+export const CRITERIA = [
+  ['money', 'How the main measure grows'],
+  ['fulfil', 'Fulfilment'],
+  ['calm', 'Low stress'],
+  ['energy', 'Energy and health'],
+  ['security', 'Security (runway)'],
+]
+export const GOOD_SCORE = 60
+export function criteriaOf(s, t) {
+  return {
+    // ×1 against steady growth scores 0.5; four times steady growth scores 1.
+    money: clamp(0.5 + 0.25 * Math.log2(s.wealth / Math.exp(0.085 * t)), 0, 1),
+    // Read on the ranges that matter: fulfilment 80+, stress 20 or less, energy 80+
+    // and two years of runway score full marks; fulfilment 30, stress 80, energy 20
+    // and no runway score zero.
+    fulfil: clamp((s.fulfil - 30) / 50, 0, 1),
+    calm: clamp((80 - s.stress) / 60, 0, 1),
+    energy: clamp((s.energy - 20) / 60, 0, 1),
+    security: clamp(s.runway / 24, 0, 1),
+  }
+}
+export function scoreOf(s, t, w) {
+  const c = criteriaOf(s, t)
+  let tot = 0
+  let sum = 0
+  for (const [k] of CRITERIA) {
+    const wk = Math.max(0, w?.[k] ?? 20)
+    tot += wk
+    sum += wk * c[k]
+  }
+  return tot ? (100 * sum) / tot : 50
+}
+// Running hot: not broken yet, but close enough that the label alone would hide it.
+export const strainOf = (s) => !s.broken && (s.stress >= 70 || s.energy <= 25)
 
 // ---------- seeded randomness ----------
 
@@ -220,6 +271,7 @@ function drift(s, v, dt, t) {
   // Trap: maxed speed on low energy blooms bright early...
   if (v.speed > 0.7 && v.energy < 0.4 && t <= 1) g += 0.18
   s.wealth *= Math.exp(g * dt)
+  adversity(s, v, t - dt, t)
 
   // Stress, energy and fulfilment drift toward a baseline your variables set.
   const stressBase = 22 + v.speed * 25 + v.risk * 10 + (1 - v.runway) * 10 + (1 - v.energy) * 15 - v.social * 10
@@ -267,11 +319,18 @@ function settle(s) {
 // The bars for "breakout" and "steady" rise with time, the way compounding
 // does: ×3 at six months is remarkable, ×3 after ten years is ordinary, and
 // over 30 years even steady growth multiplies many times.
-export function archetypeOf(s, t) {
+// The ending a reality shows. A breakdown comes first. A reality that is both a big
+// earner and calm and fulfilled is called whichever of the two the user weighs more,
+// and a pivot that has landed well counts as that good ending, not as a pivot.
+export function archetypeOf(s, t, v) {
   if (s.broken) return 'collapse'
+  const big = s.wealth >= 2.4 * Math.exp(0.1 * t)
+  const free = s.fulfil >= 62 && s.stress <= 48
+  const w = v?.__w
+  if (big && free) return (w?.money ?? 20) >= ((w?.fulfil ?? 20) + (w?.calm ?? 20)) / 2 ? 'breakout' : 'freedom'
+  if (big) return 'breakout'
+  if (free) return 'freedom'
   if (s.pivoted) return 'pivot'
-  if (s.wealth >= 2.4 * Math.exp(0.1 * t)) return 'breakout'
-  if (s.fulfil >= 62 && s.stress <= 48) return 'freedom'
   if (s.wealth >= Math.exp(0.085 * t)) return 'steady'
   return 'stall'
 }
@@ -280,7 +339,58 @@ export function archetypeOf(s, t) {
 // An event whose lever nothing in the scenario drives cannot happen.
 function eventWeights(v, s, t) {
   const off = v.__off ?? []
-  return EVENTS.map((e) => ({ e, w: e.needs?.some((k) => off.includes(k)) ? 0 : Math.max(0, e.w(v, s, t)) })).filter((x) => x.w > 0.001)
+  const boost = riskBoost(v, t)
+  return EVENTS.map((e) => {
+    const w = e.needs?.some((k) => off.includes(k)) ? 0 : Math.max(0, e.w(v, s, t))
+    return { e, w: boost && HARM.has(e.id) ? w * (1 + 1.6 * boost) : w }
+  }).filter((x) => x.w > 0.001)
+}
+
+// ---------- adversarial events ----------
+// Things already going wrong when the map starts, which the user names: a delay
+// slows progress, a blocker stops it and drains the buffer, a risk makes the
+// harmful events more likely. Each lasts a while (until, in years) and hits as
+// hard as its severity (0..1). They ride along in the levers as __adv, so every
+// simulation (tree, odds, river, mind map) feels them.
+export const ADVERSITY_KINDS = {
+  delay: { name: 'Delay', text: 'Progress is slower than planned while this lasts.' },
+  blocker: { name: 'Blocker', text: 'Progress stalls and the buffer drains until it clears.' },
+  risk: { name: 'Risk', text: 'While it hangs over you, the harmful events become more likely.' },
+}
+const HARM = new Set(['priceWar', 'copycat', 'incumbent', 'platform', 'compliance', 'obsolete', 'capitalDry', 'health', 'keyLoss', 'moonLoss', 'squeeze'])
+
+// How much more likely harm is at time t. A risk lingers a little after its window.
+function riskBoost(v, t) {
+  let b = 0
+  for (const a of v.__adv ?? []) if (a.kind === 'risk' && t <= a.until + 0.25) b += a.sev
+  return b
+}
+
+// The cost of the delays and blockers that overlap (t0, t1].
+function adversity(s, v, t0, t1) {
+  for (const a of v.__adv ?? []) {
+    const o = Math.max(0, Math.min(t1, a.until) - Math.max(t0, 0))
+    if (!o) continue
+    if (a.kind === 'delay') {
+      s.wealth *= Math.exp(-0.18 * a.sev * o)
+      s.stress += 8 * a.sev * o
+      s.fulfil -= 4 * a.sev * o
+    } else if (a.kind === 'blocker') {
+      s.wealth *= Math.exp(-0.4 * a.sev * o)
+      s.runway -= 6 * a.sev * o
+      s.stress += 16 * a.sev * o
+      s.energy -= 8 * a.sev * o
+    }
+  }
+}
+
+// Story notes for a step: the adversarial events at the start, and when they ease.
+function adversityNotes(v, t0, t1, note) {
+  for (const a of v.__adv ?? []) {
+    const k = ADVERSITY_KINDS[a.kind] ?? ADVERSITY_KINDS.delay
+    if (t0 === 0) note(`${k.name}: ${a.label || 'an adversarial event'}`, k.text)
+    else if (a.until > t0 && a.until <= t1) note(`${a.label || k.name} eases`, 'What was holding things back has run its course.')
+  }
 }
 
 // Pick n different events, weighted, without replacement. Also returns the
@@ -366,7 +476,9 @@ export function grow(vars, seed, forks = {}, horizon = HORIZON.def, words = {}, 
       id, parent, depth, t: STEPS[depth], state, event, notes, p, localP, forked, stepP, pathP, direction,
       vol: state.n ? Math.sqrt(state.sq / state.n) : 0,
       vars: effVars, children: [],
-      archetype: depth === 0 ? 'origin' : archetypeOf(state, STEPS[depth]),
+      archetype: depth === 0 ? 'origin' : archetypeOf(state, STEPS[depth], effVars),
+      score: scoreOf(state, STEPS[depth], effVars?.__w),
+      strain: strainOf(state),
     }
     nodes[id] = node
     if (depth === STEPS.length - 1) return
@@ -383,6 +495,7 @@ export function grow(vars, seed, forks = {}, horizon = HORIZON.def, words = {}, 
         const childNotes = []
         const note = (label, text) => childNotes.push({ label: words.notes?.[label] ?? label, text })
         drift(s, dv, dt, t)
+        adversityNotes(dv, STEPS[depth], t, note)
         rules(s, dv, t, cr, note)
         for (const m of due(milestones, STEPS[depth], t)) applyMilestone(s, m, t, note)
         settle(s)
@@ -409,6 +522,7 @@ export function grow(vars, seed, forks = {}, horizon = HORIZON.def, words = {}, 
       const childNotes = []
       const note = (label, text) => childNotes.push({ label: words.notes?.[label] ?? label, text })
       drift(s, v, dt, t)
+      adversityNotes(v, STEPS[depth], t, note)
       e.apply(s, v, cr, note)
       rules(s, v, t, cr, note)
       for (const m of due(milestones, STEPS[depth], t)) applyMilestone(s, m, t, note)
@@ -497,7 +611,7 @@ export function simulate(tree, nodeId, seed, runs = 2000) {
         for (const m of due(tree.milestones ?? [], steps[d - 1], t)) applyMilestone(s, m, t, noop)
         settle(s)
       }
-      counts[archetypeOf(s, steps[last])] += 1
+      counts[archetypeOf(s, steps[last], v)] += 1
       ends.push(s.wealth)
     }
   }
@@ -561,7 +675,7 @@ export function causalWeb(values, horizon, varDefs, words = {}, toLevers = (x) =
       delta = (id) => (up[id] ?? 0) - (dn[id] ?? 0)
     }
     const label = d.kind === 'choice' ? `${d.label}: ${d.options.find(([o]) => o === values[d.key])?.[1] ?? ''}` : d.label
-    nodes.push({ id: `var-${d.key}`, kind: 'variable', label, level: 0 })
+    nodes.push({ id: `var-${d.key}`, kind: 'variable', label, level: 0, choice: d.kind === 'choice' })
     for (const e of EVENTS) {
       const dv = delta(e.id)
       if (Math.abs(dv) >= 0.02) links.push({ source: `var-${d.key}`, target: `ev-${e.id}`, sign: Math.sign(dv), strength: Math.abs(dv) })
@@ -654,7 +768,7 @@ export function trajectories({ levers, mix, state, t0 = 0, horizon, seed, runs =
     const sx = new Float32Array(n + 1)
     const arch = []
     const ev = [] // [event id, step] for every big event this run meets
-    w[0] = st.wealth; f[0] = st.fulfil; sx[0] = st.stress; arch.push(archetypeOf(st, times[0]))
+    w[0] = st.wealth; f[0] = st.fulfil; sx[0] = st.stress; arch.push(archetypeOf(st, times[0], v))
     for (let i = 1; i <= n; i++) {
       const t = times[i]
       const dt = t - times[i - 1]
@@ -673,7 +787,7 @@ export function trajectories({ levers, mix, state, t0 = 0, horizon, seed, runs =
       rules(st, v, t, r, noop)
       for (const m of due(milestones, times[i - 1], t)) applyMilestone(st, m, t, noop)
       settle(st)
-      w[i] = st.wealth; f[i] = st.fulfil; sx[i] = st.stress; arch.push(archetypeOf(st, t))
+      w[i] = st.wealth; f[i] = st.fulfil; sx[i] = st.stress; arch.push(archetypeOf(st, t, v))
     }
     out.push({ w, f, s: sx, arch, ev, end: arch[n], dir: options.length > 1 ? oi : null })
   }
@@ -704,4 +818,84 @@ export function bottleneckEffects({ values, varDefs, toLevers, state, t0 = 0, ho
   }
   const max = Math.max(1e-6, ...out.flatMap((o) => [o.before, o.after]))
   return out.map((o) => ({ ...o, before: o.before / max, after: o.after / max })).sort((a, b) => b.before + b.after - (a.before + a.after))
+}
+
+// ---------- isolating a set of realities ----------
+// Keep only the given endings and the paths that lead to them, with every share
+// re-based on what's left, so each layout and card reads the isolated set as a whole map.
+export function pruneTree(tree, keep) {
+  const mass = new Map()
+  for (const id of keep) {
+    const n = tree.nodes[id]
+    if (!n || n.children.length) continue
+    for (let cur = id; cur; cur = tree.nodes[cur].parent) mass.set(cur, (mass.get(cur) ?? 0) + n.p)
+  }
+  const tot = mass.get(tree.rootId)
+  if (!tot) return tree
+  const nodes = {}
+  for (const [id, m] of mass) {
+    const n = tree.nodes[id]
+    nodes[id] = { ...n, p: m / tot, localP: n.parent ? m / mass.get(n.parent) : 1, children: n.children.filter((c) => mass.has(c)) }
+  }
+  const leaves = Object.values(nodes).filter((n) => !n.children.length).length
+  return { ...tree, nodes, leaves, fullLeaves: tree.leaves }
+}
+
+// ---------- pressure from outside ----------
+// Events the world does to you, as opposed to bets you make: the "environmental stress" axis.
+export const OUTSIDE = new Set(['priceWar', 'copycat', 'incumbent', 'platform', 'compliance', 'obsolete', 'capitalDry', 'health', 'keyLoss', 'squeeze'])
+
+// ---------- sensitivity: does a small edge snowball or wash out? ----------
+// Run pairs of futures from the same point with the same luck, one of them nudged
+// 1% better (a little more money, runway, energy and fulfilment, a little less
+// stress). How far apart their scores drift, against how far apart they started,
+// is the amplification: under 1 the difference washes out, over 1 it snowballs.
+export function sensitivity({ levers, state, t0 = 0, horizon, seed, runs = 120, n = 20, milestones = [], nudge = 0.01 }) {
+  const v = normalise(levers)
+  const w = levers.__w
+  const times = fineTimes(t0, horizon, n)
+  const noop = () => {}
+  const eventChance = Math.min(0.9, 5 / n)
+  const run = (k, better) => {
+    const r = rngFor(seed, `sens:${t0}:${k}`)
+    const st = { ...state }
+    if (better) {
+      st.wealth *= 1 + nudge
+      st.runway += Math.max(0.5, Math.abs(st.runway) * nudge)
+      st.energy = Math.min(100, st.energy * (1 + nudge) + 0.5)
+      st.fulfil = Math.min(100, st.fulfil * (1 + nudge) + 0.5)
+      st.stress = Math.max(0, st.stress * (1 - nudge) - 0.5)
+    }
+    const sc = [scoreOf(st, times[0], w)]
+    for (let i = 1; i <= n; i++) {
+      const t = times[i]
+      const dt = t - times[i - 1]
+      drift(st, v, dt, t)
+      st.wealth *= Math.exp(0.05 * gauss(r) * Math.sqrt(dt))
+      st.fulfil += 2.2 * gauss(r) * Math.sqrt(dt)
+      st.stress += 2.2 * gauss(r) * Math.sqrt(dt)
+      if (r() < eventChance) {
+        const pool = eventWeights(v, st, t)
+        let roll = r() * pool.reduce((a, x) => a + x.w, 0)
+        let j = 0
+        while (j < pool.length - 1 && roll > pool[j].w) roll -= pool[j++].w
+        pool[j].e.apply(st, v, r, noop)
+      }
+      rules(st, v, t, r, noop)
+      for (const m of due(milestones, times[i - 1], t)) applyMilestone(st, m, t, noop)
+      settle(st)
+      sc.push(scoreOf(st, t, w))
+    }
+    return { sc, end: archetypeOf(st, times[n], v) }
+  }
+  const gap = new Array(n + 1).fill(0)
+  let flips = 0
+  for (let k = 0; k < runs; k++) {
+    const a = run(k, false)
+    const b = run(k, true)
+    for (let i = 0; i <= n; i++) gap[i] += Math.abs(b.sc[i] - a.sc[i]) / runs
+    if (a.end !== b.end) flips++
+  }
+  const start = Math.max(gap[0], 0.05)
+  return { times, gap, amp: gap.map((g) => g / start), flip: flips / runs, final: gap[n] / start }
 }

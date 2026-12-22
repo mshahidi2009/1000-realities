@@ -97,7 +97,7 @@ export const SCENARIO_TYPES = [
     name: 'Career change',
     blurb: 'Switching role, field or employer, or going freelance.',
     metric: 'Earnings',
-    subtitles: { engine: 'How you create value', arena: 'Your field & rivals' },
+    titles: { personal: ['You', 'What you bring'], engine: ['Your Work', 'How you create value'], arena: ['The Field', 'Your field & rivals'], chaos: ['The Wider World', 'The economy & shocks'] },
     vars: {
       runway: { label: 'Savings & Financial Buffer', help: 'Months you could live without new income before you must take whatever comes.' },
       social: { label: 'Network & Reputation', help: 'Who knows your work, vouches for you and would hire you.' },
@@ -137,7 +137,7 @@ export const SCENARIO_TYPES = [
     name: 'Creative or independent work',
     blurb: 'Art, writing, music, content, research or any body of work of your own.',
     metric: 'Reach & income',
-    subtitles: { engine: 'How the work earns', arena: 'Your scene & rivals' },
+    titles: { personal: ['You', 'What you bring'], engine: ['The Work', 'How the work earns'], arena: ['Your Scene', 'Your scene & rivals'], chaos: ['The Wider World', 'The economy & shocks'] },
     vars: {
       edge: { label: 'Craft vs Audience Edge', lo: 'Craft', hi: 'Audience', help: 'Winning on the work itself, or on reach and community.' },
       pricing: { label: 'How the Work Earns', help: 'Many cheap sales, commissions and patrons, or subscriptions and members.', ...opts('pricing', ['Many cheap sales', 'Commissions', 'Subscriptions']) },
@@ -396,6 +396,66 @@ export const SCENARIO_TYPES = [
   },
 ]
 
+// Other: any decision the types above do not fit. It starts from general
+// variables (the same shape as a big life decision); switch off what does not
+// fit and add your own.
+{
+  const life = SCENARIO_TYPES.find((t) => t.id === 'life')
+  SCENARIO_TYPES.push({
+    ...life,
+    id: 'other',
+    name: 'Other',
+    blurb: 'Anything else. It starts from general variables: switch off what does not fit and add your own.',
+    groups: life.groups.map((g) => (g.id === 'decision' ? { ...g, title: 'The Situation', subtitle: 'Its shape' } : g)),
+  })
+}
+
+// What each kind of decision usually cares about (the starting weights, which the
+// user can change), and the words for the six endings. Weights: how the main
+// measure grows, fulfilment, low stress, energy and health, security (runway).
+const W = (money, fulfil, calm, energy, security) => ({ money, fulfil, calm, energy, security })
+const N = (breakout, steady, freedom, pivot, stall, collapse) => ({ breakout, steady, freedom, pivot, stall, collapse })
+const TYPE_VALUES = {
+  business: [W(35, 15, 15, 10, 25), null],
+  career: [W(30, 25, 20, 10, 15), N('Career Breakout', 'Steady Climb', 'Quiet Freedom', 'New Direction', 'Plateau', 'Burnout')],
+  creative: [W(20, 40, 15, 15, 10), N('Breakthrough Work', 'Steady Body of Work', 'Creative Freedom', 'Reinvention', 'Stalled Out', 'Burnout')],
+  life: [W(20, 20, 20, 20, 20), N('The Leap Pays Off', 'Steady Progress', 'Quiet Freedom', 'Unexpected Turn', 'Drift', 'Burnout')],
+  relationship: [W(5, 40, 30, 15, 10), N('Thriving Together', 'Steady Partnership', 'Calm & Content', 'Reinvented', 'Drifting Apart', 'Breakdown')],
+  health: [W(5, 20, 30, 40, 5), N('Peak Shape', 'Steady Gains', 'Feeling Good', 'New Routine', 'Plateau', 'Burnout / Setback')],
+  study: [W(25, 30, 15, 10, 20), N('Door-Opening Win', 'Steady Advance', 'Fulfilling Path', 'Change of Course', 'Stalled', 'Burnout / Dropout')],
+  other: [W(20, 20, 20, 20, 20), null],
+}
+for (const t of SCENARIO_TYPES) {
+  const [weights, outcomes] = TYPE_VALUES[t.id] ?? TYPE_VALUES.other
+  t.weights = weights
+  t.outcomes = outcomes ?? {}
+}
+// The weights in force: the user's own, or the type's starting ones.
+export const weightsFor = (scenario, type) => ({ ...type.weights, ...(scenario?.weights ?? {}) })
+
+// Guess the kind of decision from how the user describes it.
+const TYPE_WORDS = [
+  ['career', /\b(career|job|role|employer|freelanc|promot|resign|quit|hired|hiring|consult|lanes?)\w*/gi],
+  ['business', /\b(start-?up|business|company|product|launch|founder|saas|customers?|revenue)\w*/gi],
+  ['creative', /\b(art|artist|writing|novel|book|music|album|content|youtube|podcast|research|creator)\w*/gi],
+  ['relationship', /\b(marri|partner|wedding|divorce|baby|child|kids|family|move in|caring)\w*/gi],
+  ['health', /\b(health|fitness|training|marathon|weight|recovery|therapy|treatment|diet|sleep)\w*/gi],
+  ['study', /\b(degree|study|studying|course|bootcamp|masters?|phd|mba|qualification|exam)\w*/gi],
+  ['life', /\b(move to|moving to|relocat|emigrat|sabbatical|gap year|retire)\w*/gi],
+]
+export function suggestType(text = '') {
+  let best = null
+  let most = 0
+  for (const [id, re] of TYPE_WORDS) {
+    const n = (text.match(re) ?? []).length
+    if (n > most) {
+      most = n
+      best = id
+    }
+  }
+  return best
+}
+
 // ---------- levers ----------
 // The engine works on these. When nothing in a scenario drives a lever it
 // sits at its "off" value, and events that need it cannot happen.
@@ -426,7 +486,15 @@ export const EFFECTS = [
 ]
 const EFFECT_DRIVES = Object.fromEntries(EFFECTS.map(([id, , d]) => [id, d]))
 
-export const defaultScenario = () => ({ type: 'business', name: '', custom: { vars: {}, events: {} }, off: {}, extra: [], directions: [], count: 1000 })
+export const defaultScenario = () => ({ type: 'business', name: '', custom: { vars: {}, events: {} }, off: {}, extra: [], directions: [], adversity: [], count: 1000 })
+
+// Adversarial events: recent things causing delays, blockers or risks.
+export const MAX_ADVERSITY = 6
+export const ADVERSITY_MONTHS = [1, 3, 6, 12, 24]
+export const newAdversity = (label = '') => ({ id: `a${Date.now().toString(36)}${Math.floor(Math.random() * 1e4)}`, label, kind: 'delay', sev: 50, months: 6 })
+// The engine's form: severity 0..1, and how long it lasts in years.
+export const adversityLevers = (list = []) =>
+  list.filter((a) => a.label.trim()).map((a) => ({ label: a.label.trim(), kind: a.kind, sev: (a.sev ?? 50) / 100, until: (a.months ?? 6) / 12 }))
 
 // ---------- directions the user is weighing ----------
 // Each direction is a first branch of the tree. Its traits shift the levers
@@ -486,7 +554,10 @@ export function resolveWords(scenario, baseEvents) {
     if (out.kind === 'choice') out.options = out.options.map(([k, txt, lv]) => [k, txt, lv ?? k])
     return out
   }
-  const base = type.groups ?? GROUPS.map((g) => ({ ...g, subtitle: type.subtitles?.[g.id] ?? g.subtitle }))
+  // Types that share the four core groups give them their own names.
+  const base =
+    type.groups ??
+    GROUPS.map((g) => ({ ...g, title: type.titles?.[g.id]?.[0] ?? g.title, subtitle: type.titles?.[g.id]?.[1] ?? type.subtitles?.[g.id] ?? g.subtitle }))
   const groups = base.map((g) => ({ ...g, vars: g.vars.map(fit) }))
   const extra = (scenario?.extra ?? []).map((x) => ({
     key: x.key, label: x.label || 'My variable', lo: x.lo || 'Low', hi: x.hi || 'High', def: 50, custom: true,

@@ -3,12 +3,13 @@ import ForceGraph3D from 'react-force-graph-3d'
 import SpriteText from 'three-spritetext'
 import * as THREE from 'three'
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
-import { QUESTIONS, boxChanged, boxOf, buildCompare, buildPossibilities, routeView, separate } from './layoutEngine.js'
+import { boxChanged, boxOf, buildCompare, buildPossibilities, routeView, separate } from './layoutEngine.js'
 import {
   ARCHETYPES,
   ARCHETYPE_ORDER,
   EVENTS,
   HORIZON,
+  ADVERSITY_KINDS,
   MILESTONE_KINDS,
   bottleneckEffects,
   trajectories,
@@ -16,24 +17,38 @@ import {
   timeLabel,
   causalWeb,
   REALITY_COUNTS,
+  COUNT_RANGE,
+  SLOW_COUNT,
+  clampCount,
   grow,
   outcomes,
   pathTo,
   simulate,
   subtreeIds,
+  setOutcomeNames,
+  pruneTree,
+  sensitivity,
+  CRITERIA,
+  GOOD_SCORE,
 } from './engine.js'
 import {
   DIRECTION_TRAITS,
   DIR_COLORS,
+  ADVERSITY_MONTHS,
+  MAX_ADVERSITY,
+  adversityLevers,
+  newAdversity,
   EFFECTS,
   MAX_DIRECTIONS,
   SCENARIO_TYPES,
   defaultScenario,
   defaultVars,
   directionLevers,
+  weightsFor,
   newDirection,
   resolveWords,
   suggestDirections,
+  suggestType,
   toLevers,
   valuesFor,
 } from './variables.js'
@@ -56,7 +71,9 @@ import {
 import { buildGalaxy, buildLanes, buildRadial, buildRiver } from './layouts.js'
 import { buildBraid, buildCoral, buildHourglass } from './shapes.js'
 import { buildFractal, buildHex, buildHoneycomb } from './patterns.js'
-import { buildMindMap } from './mindmap.js'
+import { buildStorylines } from './storylines.js'
+import { buildTerrain } from './terrain.js'
+import { QUESTIONS, VIEW_QUESTION, answer } from './insights.js'
 
 const STORAGE_KEY = '1000-realities:v1'
 const LAYOUT_KEY = '1000-realities:layout:v1'
@@ -64,6 +81,36 @@ const LAYOUT_KEY = '1000-realities:layout:v1'
 const LEFT = { def: 300, min: 220, max: 560 }
 const RIGHT = { def: 330, min: 260, max: 620 }
 const MIN_MAP = 320
+// Phones: the panels become sheets that slide up over the map, one at a time,
+// and the map draws at most PHONE_MAX_COUNT realities to stay smooth.
+// How a 1% better start has grown or shrunk by the end.
+const edgeWord = (a) => `${a >= 1.6 ? 'snowballs' : a <= 0.8 ? 'washes out' : 'holds'} ×${a.toFixed(1)}`
+
+// Frame the map inside the part of a phone screen the buttons and answer card leave clear.
+function fitClear(fg, view, known) {
+  const box = known ?? fg.getGraphBbox()
+  if (!box) return
+  const stage = fg.renderer().domElement.getBoundingClientRect()
+  let top = stage.top
+  document.querySelectorAll('.stage .topbar, .stage .isolate-bar').forEach((e) => { top = Math.max(top, e.getBoundingClientRect().bottom) })
+  const under = document.querySelector('.stage .answer-card')?.getBoundingClientRect().top ?? stage.bottom - 50
+  const clear = Math.max(160, under - top - 16)
+  const dir = new THREE.Vector3(view.x, view.y, view.z).normalize()
+  const right = new THREE.Vector3(0, 1, 0).cross(dir).normalize()
+  const up = dir.clone().cross(right)
+  const mid = new THREE.Vector3(...['x', 'y', 'z'].map((k) => (box[k][0] + box[k][1]) / 2))
+  const half = ['x', 'y', 'z'].map((k) => (box[k][1] - box[k][0]) / 2)
+  const reach = (v) => Math.abs(v.x) * half[0] + Math.abs(v.y) * half[1] + Math.abs(v.z) * half[2]
+  const tan = Math.tan((fg.camera().fov * Math.PI) / 360)
+  const d = Math.max((reach(up) * stage.height) / (tan * clear), (reach(right) * stage.height) / (tan * stage.width * 0.95)) + reach(dir) * 0.5
+  // Slide the view so the map's middle sits in the middle of the clear part.
+  const off = ((top + under) / 2 - (stage.top + stage.height / 2)) * ((2 * d * tan) / stage.height)
+  const t = mid.addScaledVector(up, off)
+  fg.cameraPosition(t.clone().addScaledVector(dir, d), t, 700)
+}
+
+const PHONE_W = 720
+const PHONE_MAX_COUNT = 1000
 
 function loadLayout() {
   try {
@@ -81,7 +128,8 @@ const VIEWS = [
   ['strands', 'Strands', 'Similar realities bundled into one strand per archetype per step', '3D maps'],
   ['all', 'Every reality', 'All realities, faded by how unlikely they are', '3D maps'],
   ['cone', 'Cone', 'Cone of plausibility: best, most likely and worst cases over time', '3D maps'],
-  ['mindmap', 'Mind map', 'Every event joined by cause and effect: what makes what more or less likely', '3D maps'],
+  ['mindmap', 'Mind map', 'Your futures clustered into a handful of storylines, with the odds on every branch', '3D maps'],
+  ['terrain', 'Terrain', 'Your score as a landscape over the pressure each reality faced: plateaus you cope with, cliffs where it drops', '3D maps'],
   ['radial', 'Radial tree', 'Now at the centre, futures branching outward, rings for time', '3D maps'],
   ['galaxy', 'Galaxy of outcomes', 'Endings grouped into constellations by outcome', '3D maps'],
   ['hexagon', 'Hexagon eye', 'A compound eye: similar endings packed into hex facets, six directions pulling against each other', '3D maps'],
@@ -124,10 +172,10 @@ const DEPTH_VIEWS = ['strands', 'all', 'cone', 'radial']
 const LAYOUTS = {
   radial: buildRadial, river: buildRiver, galaxy: buildGalaxy, lanes: buildLanes,
   possibilities: buildPossibilities, compare: buildCompare,
-  hexagon: buildHex, honeycomb: buildHoneycomb, mindmap: buildMindMap, fractal: buildFractal, coral: buildCoral, braid: buildBraid, hourglass: buildHourglass,
+  hexagon: buildHex, honeycomb: buildHoneycomb, mindmap: buildStorylines, terrain: buildTerrain, fractal: buildFractal, coral: buildCoral, braid: buildBraid, hourglass: buildHourglass,
 }
 // Views drawn from fine-grained runs rather than the tree, and how many runs each uses.
-const RUN_VIEWS = { braid: 700, mindmap: 2000 }
+const RUN_VIEWS = { braid: 700 }
 // Views whose dots float freely in space: no two may overlap. The diagrams (honeycomb,
 // river, lanes, braid) and the hex eye pack their shapes exactly, so they are left alone.
 const COLLIDE_VIEWS = ['possibilities', 'compare', 'galaxy', 'radial', 'fractal', 'coral']
@@ -144,7 +192,7 @@ function loadSaved() {
   } catch {
     /* start fresh */
   }
-  return { vars: defaultVars(), seed: 1, forks: {}, zMode: 'fulfil', horizon: HORIZON.def, view: 'possibilities', question: 'auto', scenario: defaultScenario() }
+  return { vars: defaultVars(), seed: 1, forks: {}, zMode: 'fulfil', horizon: HORIZON.def, view: 'strands', question: 'auto', scenario: defaultScenario() }
 }
 
 // If a node vanished (say a what-if was removed), fall back to its nearest surviving ancestor.
@@ -167,6 +215,10 @@ export default function App() {
   // What the scenario is about: its name, its type, and the user's own wording.
   const [scenario, setScenario] = useState(initial.scenario)
   const words = useMemo(() => resolveWords(scenario, EVENTS), [scenario])
+  // The six endings take this kind of decision's own names, before anything draws them.
+  useMemo(() => setOutcomeNames(words.type.outcomes), [words.type])
+  // What matters to this person: scores every reality, so "ending well" is theirs.
+  const weights = useMemo(() => weightsFor(scenario, words.type), [scenario, words.type])
   const metric = words.metric
   const milestones = useMemo(
     () => (scenario.milestones ?? []).filter((m) => m.at > 0 && m.at <= horizon).sort((a, b) => a.at - b.at),
@@ -179,11 +231,17 @@ export default function App() {
   const [editingFork, setEditingFork] = useState(null)
   const [sprout, setSprout] = useState({ root: 'r', depth: 0 })
   const initialLayout = useMemo(loadLayout, [])
-  const [showVars, setShowVars] = useState(initialLayout.showLeft)
-  const [showDetails, setShowDetails] = useState(initialLayout.showRight)
+  // On a phone the map comes first: both sheets start closed.
+  const [showVars, setShowVars] = useState(window.innerWidth < PHONE_W ? false : initialLayout.showLeft)
+  const [showDetails, setShowDetails] = useState(window.innerWidth < PHONE_W ? false : initialLayout.showRight)
+  const [moreOpen, setMoreOpen] = useState(false)
+  // The answer card: open on bigger screens, folded to its headline on a phone.
+  const [cardOpen, setCardOpen] = useState(window.innerWidth >= PHONE_W)
   const [leftW, setLeftW] = useState(initialLayout.leftW)
   const [rightW, setRightW] = useState(initialLayout.rightW)
   const [size, setSize] = useState({ w: window.innerWidth, h: window.innerHeight })
+  const phone = size.w < PHONE_W
+  const drawCount = phone ? Math.min(scenario.count ?? 1000, PHONE_MAX_COUNT) : scenario.count ?? 1000
   const fgRef = useRef()
   const fitOnStop = useRef(true)
 
@@ -201,8 +259,28 @@ export default function App() {
   }, [scenario.name])
 
   useEffect(() => {
+    // Opening and closing sheets on a phone shouldn't change the desktop layout.
+    if (phone) return
     localStorage.setItem(LAYOUT_KEY, JSON.stringify({ leftW, rightW, showLeft: showVars, showRight: showDetails }))
-  }, [leftW, rightW, showVars, showDetails])
+  }, [leftW, rightW, showVars, showDetails, phone])
+
+  // A phone has room for one sheet at a time.
+  const openVars = () => {
+    setShowVars(true)
+    if (phone) setShowDetails(false)
+  }
+  const openDetails = () => {
+    setShowDetails(true)
+    if (phone) setShowVars(false)
+  }
+
+  // Phones: fewer pixels to fill keeps the glow smooth and saves battery. Elsewhere the screen's own sharpness.
+  useEffect(() => {
+    const fg = fgRef.current
+    if (!fg) return
+    const dpr = window.devicePixelRatio || 1
+    fg.renderer().setPixelRatio(phone ? Math.min(dpr, 1.5) : dpr)
+  }, [phone])
 
   useEffect(() => {
     const onResize = () => setSize({ w: window.innerWidth, h: window.innerHeight })
@@ -211,16 +289,38 @@ export default function App() {
   }, [])
 
   // The simulation runs on levers; each scenario's own variables drive them.
-  const tree = useMemo(() => {
-    const lev = (vals) => toLevers(words, valuesFor(words, vals))
+  const fullTree = useMemo(() => {
+    // Adversarial events ride along in every set of levers, so every branch and what-if feels them.
+    const adv = adversityLevers(scenario.adversity)
+    const lev = (vals) => ({ ...toLevers(words, valuesFor(words, vals)), __adv: adv, __w: weights })
     const forkLevers = Object.fromEntries(Object.entries(committed.forks).map(([id, f]) => [id, lev(f)]))
     const base = lev(committed.vars)
     // The directions the user is weighing: each is a first branch with its own levers.
     const directions = (scenario.directions ?? [])
       .filter((d) => d.label.trim())
       .map((d) => ({ label: d.label.trim(), weight: d.lean ?? 50, levers: directionLevers(base, d.traits) }))
-    return grow(base, seed, forkLevers, committed.horizon, words, milestones, { count: scenario.count ?? 1000, directions })
-  }, [committed, seed, words, milestones, scenario.directions, scenario.count])
+    return grow(base, seed, forkLevers, committed.horizon, words, milestones, { count: drawCount, directions })
+  }, [committed, seed, words, milestones, scenario.directions, drawCount, scenario.adversity, weights])
+
+  // Isolating: pick a set of realities in one layout (a storyline, a cliff, an ending)
+  // and every layout and card shows only those, until you show all again. Each step
+  // narrows the last; regrowing the tree clears it, since the realities are new.
+  const [isolate, setIsolate] = useState(null)
+  const live = isolate && isolate.base === fullTree ? isolate : null
+  const tree = useMemo(() => (live ? pruneTree(fullTree, live.ids) : fullTree), [fullTree, live])
+  const fullRef = useRef(fullTree)
+  fullRef.current = fullTree
+  const isolateSet = (ids, label) => {
+    if (!ids?.length) return
+    const base = fullRef.current
+    setIsolate((cur) => ({ base, ids, labels: [...(cur && cur.base === base ? cur.labels : []), label] }))
+    setFocusId('r')
+    fitOnStop.current = true
+  }
+  const showAll = () => {
+    setIsolate(null)
+    fitOnStop.current = true
+  }
 
   // The variables as root drivers for the hourglass, in their section colours.
   const drivers = useMemo(() => {
@@ -244,7 +344,8 @@ export default function App() {
     // viewing angle fit first, then swing the camera round to that angle.
     const fg = fgRef.current
     // Strands carry their names to the right of the horizon, so leave room for them.
-    const pad = view === 'cone' ? 45 : view === 'strands' ? 150 : view === 'braid' ? 70 : 30
+    const snug = phone && ['mindmap', 'terrain', 'fractal', 'possibilities', 'compare'].includes(view)
+    const pad = view === 'cone' ? 45 : view === 'strands' || view === 'mindmap' ? 150 : view === 'braid' ? 70 : 30
     const cam = treeData?.camera
     if (!fg) return
     // The fit measures objects where they were last drawn; bring every one up to date
@@ -252,6 +353,10 @@ export default function App() {
     // Measure on the next drawn frame, once every node sits where it belongs.
     requestAnimationFrame(() => {
       fg.scene().updateMatrixWorld(true)
+      if (snug) {
+        fitClear(fg, cam ?? { x: 0, y: 0, z: 1 }, treeData?.box)
+        return
+      }
       if (!cam) {
         fg.zoomToFit(700, pad)
         return
@@ -334,14 +439,23 @@ export default function App() {
   // Mind map: the event whose causes and consequences are lit (click again to clear).
   const [mmFocus, setMmFocus] = useState(null)
   useEffect(() => setMmFocus(null), [view, focus, tree])
+  // Fractal: does a 1% edge snowball or wash out? Tested from here, and from each next branch.
+  const sens = useMemo(() => {
+    if (view !== 'fractal') return null
+    const f = tree.nodes[focus]
+    if (!f.children.length) return null
+    const run = (n, runs) => sensitivity({ levers: n.vars, state: n.state, t0: n.t, horizon: tree.horizon, seed, runs, n: 20, milestones })
+    const kids = Object.fromEntries(f.children.slice(0, 8).map((c) => [c, run(tree.nodes[c], 80)]))
+    return { here: run(f, 160), kids }
+  }, [view, tree, focus, seed, milestones])
   const treeData = useMemo(() => {
     if (view === 'web') return null
     const data = LAYOUTS[view]
-      ? LAYOUTS[view]({ tree, ids: visibleIds, focus, selected, zMode, traj, metric, milestones, drivers, mmFocus })
+      ? LAYOUTS[view]({ tree, ids: visibleIds, focus, selected, zMode, traj, metric, milestones, drivers, mmFocus, sens, phone })
       : buildTreeView({ tree, ids: visibleIds, focus, selected, zMode, mode: view })
     if (COLLIDE_VIEWS.includes(view)) separate(data.nodes)
     return data
-  }, [tree, visibleIds, focus, selected, zMode, view, traj, metric, milestones, drivers, mmFocus])
+  }, [tree, visibleIds, focus, selected, zMode, view, traj, metric, milestones, drivers, mmFocus, sens, phone])
 
   // Mind map links, read out in plain words.
   const mmLinkLabel = useCallback(
@@ -369,6 +483,9 @@ export default function App() {
     const w = causalWeb(valuesFor(words, committed.vars), committed.horizon, words.vars.filter((v) => v.on), words, (x) => toLevers(words, x))
     return { nodes: w.nodes.map((n) => ({ ...n })), links: w.links.map((l) => ({ ...l })) }
   }, [committed, words])
+
+  // What this layout found, in plain words.
+  const card = useMemo(() => answer(view, { tree, focus, metric, web, data: treeData, sens }), [view, tree, focus, metric, web, treeData, sens])
 
   // ---------- hourglass interactions ----------
   // Hover an ending to trace its thread up through the waist to the drivers behind it;
@@ -474,7 +591,23 @@ export default function App() {
       if (k < 1) raf = requestAnimationFrame(step)
     }
     raf = requestAnimationFrame(step)
-    return () => cancelAnimationFrame(raf)
+    // Whatever interrupts the glide, every node ends exactly where it belongs.
+    const snap = setTimeout(() => {
+      for (const n of moving) {
+        n.fx = n.tx
+        n.fy = n.ty
+        n.fz = n.tz
+      }
+    }, ANIM_MS + 120)
+    return () => {
+      cancelAnimationFrame(raf)
+      clearTimeout(snap)
+      for (const n of moving) {
+        n.fx = n.tx
+        n.fy = n.ty
+        n.fz = n.tz
+      }
+    }
   }, [graphData, view])
 
   // Switching view: refit the camera once the new layout settles.
@@ -539,7 +672,7 @@ export default function App() {
   }, [])
   useEffect(() => {
     if (!bloom.current) return
-    const soft = view === 'web' || view === 'lanes' || view === 'hexagon' || view === 'honeycomb' || view === 'mindmap'
+    const soft = view === 'web' || view === 'lanes' || view === 'hexagon' || view === 'honeycomb' || view === 'mindmap' || view === 'terrain'
     bloom.current.strength = soft ? 0.22 : view === 'river' ? 0.45 : 0.75
     bloom.current.threshold = soft ? 0.6 : 0.35
   }, [view])
@@ -610,7 +743,7 @@ export default function App() {
     if (parent) drillTo(parent)
   }, [tree, focus, drillTo])
 
-  const onNodeClick = useCallback(
+  const pickNode = useCallback(
     (g) => {
       if (view === 'web') {
         setWebFocus((f) => (f === g.id ? null : g.id))
@@ -620,6 +753,16 @@ export default function App() {
       // A direction's pole: look at that direction alone.
       if (g.kind === 'pole') {
         if (g.dirId) drillTo(g.dirId)
+        return
+      }
+      // A storyline or a cliff: isolate the realities in it, to follow into other layouts.
+      if (g.kind === 'story') {
+        if (g.seg.parent) isolateSet(g.seg.leaves, `storyline: ${g.seg.beats[0]?.lead.event?.label ?? 'this branch'}`)
+        setSelectedId(g.pick)
+        return
+      }
+      if (g.kind === 'cliff') {
+        isolateSet(g.cliff.ids, 'fell off the cliff')
         return
       }
       if (g.kind?.startsWith('mm')) {
@@ -648,6 +791,12 @@ export default function App() {
     },
     [selected, focus, drillTo, view]
   )
+  // On a phone, tapping something on the map slides its details up.
+  const onNodeClick = (g) => {
+    pickNode(g)
+    // A storyline or cliff narrows the map itself, so leave the map in view.
+    if (phone && !['driver', 'axis', 'story', 'cliff'].includes(g.kind)) openDetails()
+  }
 
   useEffect(() => {
     const onKey = (e) => {
@@ -738,6 +887,36 @@ export default function App() {
         }
         return grp
       }
+      if (g.kind === 'story') {
+        const lines = g.end ? [...g.text, g.end] : g.text
+        const sp = sprite(lines.join('\n'), 4, g.end || g.isEnd ? underGlow(g.color) : g.lit ? '#ffffff' : '#c9d0de', 'rgba(6,9,18,0.86)')
+        sp.padding = g.side ? 2 : 3
+        sp.borderRadius = 4
+        sp.borderWidth = 0.4
+        sp.borderColor = g.end || g.isEnd ? underGlow(g.color, 0.3) : g.lit ? 'rgba(255,255,255,0.5)' : 'rgba(80,92,120,0.6)'
+        sp.material.depthTest = false
+        sp.renderOrder = 9
+        // Endings read to the right of their dot; forks sit above theirs.
+        if (g.side) {
+          sp.position.x = sp.scale.x / 2 + 5
+          return sp
+        }
+        const wide = Math.max(...lines.map((l) => l.length)) * 4 * 0.56
+        sp.position.x = !g.seg.parent ? -14 : g.end ? wide / 2 + 6 : 0
+        sp.position.y = !g.seg.parent || g.end ? 0 : 4 + lines.length * 2.6
+        return sp
+      }
+      if (g.kind === 'cliff') {
+        const sp = sprite(phone ? `⚠ Cliff · ${g.cliff.count} fall · tap` : `⚠ Cliff · ${g.cliff.count} realities fall here · click to isolate`, phone ? 11 : 4.6, '#ffd0d5', 'rgba(60,8,16,0.9)')
+        sp.padding = 3
+        sp.borderRadius = 4
+        sp.borderWidth = 0.5
+        sp.borderColor = 'rgba(255,77,94,0.7)'
+        sp.material.depthTest = false
+        sp.renderOrder = 10
+        sp.position.y = 8
+        return sp
+      }
       if (g.kind?.startsWith('mm')) {
         const ev = g.kind === 'mmEvent'
         const sp = sprite(g.label, ev ? 5 : 6, g.lit === false ? '#4a5266' : underGlow(ev ? '#e2e8f4' : g.color), 'rgba(6,9,18,0.72)')
@@ -771,7 +950,7 @@ export default function App() {
         // A dark pill behind the name keeps it readable under the bloom; the text sits
         // just under the glow threshold so it reads as a soft halo, not a smear.
         const c = ARCHETYPES[g.archetype].color
-        const sp = sprite(g.label, 6.5, underGlow(c), 'rgba(6,9,18,0.85)')
+        const sp = sprite(g.label, phone && view === 'possibilities' ? 12 : 6.5, underGlow(c), 'rgba(6,9,18,0.85)')
         sp.fontWeight = '600'
         sp.padding = 3
         sp.borderWidth = 0.5
@@ -784,7 +963,7 @@ export default function App() {
       }
       if (g.kind === 'pole') {
         const grp = new THREE.Group()
-        const name = sprite(g.label, 7, underGlow(g.color), 'rgba(6,9,18,0.85)')
+        const name = sprite(g.label, phone ? 13 : 7, underGlow(g.color), 'rgba(6,9,18,0.85)')
         name.fontWeight = '600'
         name.padding = 3
         name.borderWidth = 0.5
@@ -792,11 +971,11 @@ export default function App() {
         name.borderColor = underGlow(g.color, 0.22)
         name.material.depthTest = false
         name.renderOrder = 10
-        name.position.y = 16
+        name.position.y = phone ? 24 : 16
         grp.add(name)
         if (g.summary) {
-          const sub = sprite(g.summary, 4.2, '#aab3c5', 'rgba(6,9,18,0.7)')
-          sub.position.y = -11
+          const sub = sprite(g.summary, phone ? 9 : 4.2, '#aab3c5', 'rgba(6,9,18,0.7)')
+          sub.position.y = phone ? -17 : -11
           grp.add(sub)
         }
         return grp
@@ -822,7 +1001,7 @@ export default function App() {
         return sp
       }
       if (g.kind === 'channel' || g.kind === 'hex') return null
-      if (g.kind === 'axis') return sprite(g.label, 5, g.dim ? '#7f8aa3' : '#aab3c5')
+      if (g.kind === 'axis') return sprite(g.label, phone && (view === 'terrain' || view === 'compare') ? 10 : 5, g.dim ? '#7f8aa3' : '#aab3c5')
       if (g.kind === 'driver') {
         const sp = sprite(g.label, 3.2, dim(g.color, 0.85))
         sp.position.y = 5
@@ -839,7 +1018,10 @@ export default function App() {
       const isFocus = n.id === focus
       if (n.depth === 1 && n.direction != null && !isSel && !isFocus && view !== 'strands' && view !== 'all') {
         const c = DIR_COLORS[n.direction % DIR_COLORS.length]
-        const sp = sprite(`▸ ${tree.directions[n.direction]}`, 4.6, underGlow(c), 'rgba(6,9,18,0.82)')
+        // In the fractal the name shares its label with how far a 1% edge travels from here.
+        const a = g.sens?.final
+        const edge = a == null ? '' : phone ? `\n1% → ${a.toFixed(1)}%` : `\n1% edge ${edgeWord(a)}`
+        const sp = sprite(`▸ ${tree.directions[n.direction]}${edge}`, phone && view === 'fractal' ? 11 : 4.6, underGlow(c), 'rgba(6,9,18,0.82)')
         sp.padding = 2
         sp.borderRadius = 3
         sp.material.depthTest = false
@@ -850,8 +1032,22 @@ export default function App() {
         else sp.position.y = 9
         return sp
       }
+      if (g.sens && !isSel) {
+        const a = g.sens.final
+        const c = a >= 1.6 ? '#ffb057' : a <= 0.8 ? '#5eead4' : '#c9d0de'
+        const sp = sprite(phone ? `${g.hinge ? '⚡ ' : ''}1% → ${a.toFixed(1)}%` : `${g.hinge ? '⚡ ' : ''}1% edge ${edgeWord(a)}`, phone ? 11 : 4.2, underGlow(c), 'rgba(6,9,18,0.88)')
+        sp.padding = 2
+        sp.borderRadius = 3
+        sp.borderWidth = 0.4
+        sp.borderColor = underGlow(c, 0.3)
+        sp.material.depthTest = false
+        sp.renderOrder = 9
+        sp.position.y = 9
+        return sp
+      }
       if (g.hinge && !isSel) {
-        const sp = sprite(`⚡ ${g.hingeWord ?? 'Hinge'} · ${g.hinge.label}`, 4.2, underGlow('#ffe2a0'), 'rgba(6,9,18,0.88)')
+        const small = phone && view === 'fractal'
+        const sp = sprite(small ? '⚡' : `⚡ ${g.hingeWord ?? 'Hinge'} · ${g.hinge.label}`, small ? 8 : 4.2, underGlow('#ffe2a0'), 'rgba(6,9,18,0.88)')
         sp.padding = 2
         sp.borderRadius = 3
         sp.borderWidth = 0.4
@@ -874,7 +1070,7 @@ export default function App() {
       sp.position.y = isSel ? 13 : 9
       return sp
     },
-    [selected, focus, tree, view, webLit, pivotId]
+    [selected, focus, tree, view, webLit, pivotId, phone]
   )
 
   const nodeLabel = useCallback(
@@ -903,6 +1099,16 @@ export default function App() {
       if (g.kind === 'bar' && g.b.archetype === 'origin') return '<b>Where every reality begins</b>'
       if (g.kind === 'dirLane') {
         return `<div class="tip"><b style="color:${DIR_COLORS[g.direction % DIR_COLORS.length]}">${esc(g.label)}</b><br>Every reality in this band follows this direction<br><span style="color:#7f8aa3">Click to see it on the right</span></div>`
+      }
+      if (g.kind === 'story') {
+        const sg = g.seg
+        if (!sg.parent) return '<div class="tip"><b>Where every storyline starts</b></div>'
+        const tail = sg.children.length ? `Splits into ${sg.children.length} storylines` : `Ends ${esc(ARCHETYPES[sg.top].name)} ${pct(sg.mix[sg.top])} of the time · ${pct(sg.good)} end well for you`
+        return `<div class="tip"><b>${pct(sg.p)} of futures</b> follow this · ${sg.leaves.length.toLocaleString()} realities<br>${tail}<br><span style="color:#7f8aa3">Click to isolate them, then switch layouts to look closer</span></div>`
+      }
+      if (g.kind === 'cliff') {
+        const c = g.cliff
+        return `<div class="tip"><b style="color:#ff8a95">A cliff</b><br>${c.axis === 'x' ? `Past about ${c.pressure.toFixed(1)} outside shocks` : `Once stress peaks above about ${c.peak.toFixed(0)}`}, the score drops from ${c.top.toFixed(0)} to ${c.bottom.toFixed(0)}<br>${c.count} realities fall below the line here<br><span style="color:#7f8aa3">Click to isolate them</span></div>`
       }
       if (g.kind === 'mmNow') return '<div class="tip"><b>Now</b><br>Where every reality begins</div>'
       if (g.kind === 'mmDir') {
@@ -985,6 +1191,7 @@ export default function App() {
       return `<div class="tip"><b>${esc(tree.labels[n.depth])}</b> · ${esc(n.event.label)}<br>
         <span style="color:${a.color}">● ${esc(a.name)}</span><br>
         ${esc(words.metric)} ×${n.state.wealth.toFixed(1)} · Fulfilment ${n.state.fulfil.toFixed(0)} · Stress ${n.state.stress.toFixed(0)}<br>
+        <span style="color:#ffe2a0">For you: ${n.score.toFixed(0)}/100</span>${n.strain ? ' · <span style="color:#ff8a95">⚠ running hot</span>' : ''}<br>
         This step: ${pct(n.stepP)} likely${extra}${n.notes.length ? `<br><span style="color:#ff8a95">⚠ ${esc(n.notes[0].label)}</span>` : ''}</div>`
     },
     [tree, view, words, metric, treeData]
@@ -998,8 +1205,8 @@ export default function App() {
   }
 
   // Panel widths actually used: never squeeze the map below MIN_MAP.
-  const lw = showVars ? Math.min(leftW, Math.max(LEFT.min, size.w - MIN_MAP - (showDetails ? RIGHT.min : 0))) : 0
-  const rw = showDetails ? Math.min(rightW, Math.max(RIGHT.min, size.w - MIN_MAP - lw)) : 0
+  const lw = phone ? 0 : showVars ? Math.min(leftW, Math.max(LEFT.min, size.w - MIN_MAP - (showDetails ? RIGHT.min : 0))) : 0
+  const rw = phone ? 0 : showDetails ? Math.min(rightW, Math.max(RIGHT.min, size.w - MIN_MAP - lw)) : 0
   const graphW = Math.max(MIN_MAP, size.w - lw - rw)
   const mapOnly = !showVars && !showDetails
 
@@ -1019,9 +1226,15 @@ export default function App() {
   }
 
   return (
-    <div className="app" style={{ gridTemplateColumns: `${lw}px 1fr ${rw}px` }}>
+    <div className={phone ? 'app phone' : 'app'} style={phone ? undefined : { gridTemplateColumns: `${lw}px 1fr ${rw}px` }}>
       {showVars ? (
         <VariablesPanel
+          weights={weights}
+          view={view}
+          onView={(v) => {
+            setView(v)
+            if (phone) setShowVars(false)
+          }}
           values={editingVars}
           onChange={setVar}
           groups={words.groups}
@@ -1029,6 +1242,7 @@ export default function App() {
           scenario={scenario}
           onScenario={setScenario}
           realities={tree.leaves}
+          phone={phone}
           editingFork={
             editingFork && forks[editingFork] && tree.nodes[editingFork]
               ? { ...tree.nodes[editingFork], label: tree.labels[tree.nodes[editingFork].depth] }
@@ -1064,25 +1278,25 @@ export default function App() {
           nodeRelSize={2.4}
           nodeColor={view === 'web' ? webNodeColorFn : view === 'hourglass' ? hgNodeColor : (g) => g.color}
           nodeOpacity={0.95}
-          nodeResolution={12}
+          nodeResolution={phone ? 8 : 12}
           nodeThreeObject={nodeThreeObject}
           nodeThreeObjectExtend
           linkColor={view === 'web' ? webLinkColor : view === 'hourglass' ? hgLinkColor : (l) => l.color}
           linkOpacity={view === 'web' ? 0.6 : 0.55}
           linkWidth={view === 'web' ? (l) => Math.min(3, 0.3 + l.strength * 14) : (l) => l.width}
           linkResolution={5}
-          linkDirectionalParticles={view === 'web' ? (l) => (webLinkLit(l) && webLit ? 2 : 0) : view === 'mindmap' ? (l) => (mmFocus && l.arrow ? 2 : 0) : 0}
-          linkDirectionalArrowLength={view === 'mindmap' ? (l) => (l.arrow ? 3.5 : 0) : 0}
+          linkDirectionalParticles={view === 'web' ? (l) => (webLinkLit(l) && webLit ? 2 : 0) : 0}
+          linkDirectionalArrowLength={0}
           linkDirectionalArrowRelPos={0.94}
-          linkCurvature={view === 'mindmap' ? 0.22 : view === 'compare' ? 0.28 : 0}
-          linkLabel={view === 'mindmap' ? mmLinkLabel : undefined}
+          linkCurvature={view === 'compare' ? 0.28 : 0}
+          linkLabel={undefined}
           linkDirectionalParticleWidth={1.4}
           dagMode={view === 'web' ? 'lr' : undefined}
           dagLevelDistance={view === 'web' ? 85 : undefined}
           enableNodeDrag={view === 'web'}
           onNodeClick={onNodeClick}
           onNodeHover={(g) => view === 'hourglass' && setHoverId(g?.kind === 'reality' ? g.id : null)}
-          onBackgroundClick={() => (view === 'web' ? setWebFocus(null) : view === 'mindmap' ? setMmFocus(null) : setSelectedId(focus))}
+          onBackgroundClick={() => (view === 'web' ? setWebFocus(null) : setSelectedId(focus))}
           d3AlphaDecay={view === 'web' ? 0.03 : 0.05}
           cooldownTicks={Infinity}
           cooldownTime={view === 'web' ? 4000 : 1200}
@@ -1097,9 +1311,21 @@ export default function App() {
 
         <header className="topbar">
           {!showVars && (
-            <button className="chip" onClick={() => setShowVars(true)}>
+            <button className="chip" onClick={openVars}>
               ☰ Variables
             </button>
+          )}
+          {phone && (
+            <>
+              {!showDetails && (
+                <button className="chip" onClick={openDetails}>
+                  Details
+                </button>
+              )}
+              <button className={moreOpen ? 'chip more on' : 'chip more'} onClick={() => setMoreOpen((o) => !o)} aria-expanded={moreOpen} title="Layout, realities and more">
+                {moreOpen ? '✕' : '⋯'}
+              </button>
+            </>
           )}
           <nav className="trail" aria-label="Where you are in the tree">
             {pathTo(tree, focus).map((id, i) => (
@@ -1138,13 +1364,14 @@ export default function App() {
               })}
             </nav>
           )}
-          <div className="toggles">
-            <label className="chip select layout" title={QUESTIONS.find((q) => q.id === question)?.blurb}>
+          <div className={phone && !moreOpen ? 'toggles folded' : 'toggles'}>
+            <label className="chip select layout" title="Pick a question and the map switches to the layout that answers it">
               Asking:
-              <select value={question} onChange={(e) => askQuestion(e.target.value)}>
-                {QUESTIONS.map((q) => (
-                  <option key={q.id} value={q.id}>
-                    {q.name}
+              <select value={question === 'auto' ? 'auto' : (VIEW_QUESTION[view] ?? question)} onChange={(e) => askQuestion(e.target.value)}>
+                <option value="auto">Pick for me</option>
+                {Object.entries(QUESTIONS).map(([id, q]) => (
+                  <option key={id} value={id}>
+                    {q}
                   </option>
                 ))}
               </select>
@@ -1170,6 +1397,11 @@ export default function App() {
                   {c.toLocaleString()}
                 </button>
               ))}
+              {!REALITY_COUNTS.includes(scenario.count ?? 1000) && (
+                <button className="on" title="Your custom number. Change it under Realities on the map in the Variables panel.">
+                  {(scenario.count ?? 1000).toLocaleString()}
+                </button>
+              )}
             </div>
             {DEPTH_VIEWS.includes(view) && (
               <label className="chip select" title="What the depth axis shows">
@@ -1186,11 +1418,13 @@ export default function App() {
             <button className="chip" onClick={reroll} title="Same variables, different luck">
               ↻ Reroll fate · world #{seed}
             </button>
-            <button className="chip" onClick={toggleMapOnly} title={mapOnly ? 'Bring back both panels' : 'Hide both panels and give the map the whole window'}>
-              {mapOnly ? '⤡ Show panels' : '⤢ Map only'}
-            </button>
-            {!showDetails && !mapOnly && (
-              <button className="chip" onClick={() => setShowDetails(true)}>
+            {!phone && (
+              <button className="chip" onClick={toggleMapOnly} title={mapOnly ? 'Bring back both panels' : 'Hide both panels and give the map the whole window'}>
+                {mapOnly ? '⤡ Show panels' : '⤢ Map only'}
+              </button>
+            )}
+            {!showDetails && !mapOnly && !phone && (
+              <button className="chip" onClick={openDetails}>
                 Details ‹
               </button>
             )}
@@ -1265,6 +1499,49 @@ export default function App() {
             <small>A short purple bar with a long gold one: it matters later. Long purple, short gold: the milestone washes it out.</small>
           </div>
         )}
+        {live && (
+          <div className="isolate-bar" role="status">
+            <span>
+              Isolated: <b>{tree.leaves.toLocaleString()}</b> of {fullTree.leaves.toLocaleString()} realities · {live.labels.join(' › ')}
+            </span>
+            <button className="chip" onClick={showAll}>
+              Show all
+            </button>
+          </div>
+        )}
+        {card && (
+          <section className={cardOpen ? 'answer-card' : 'answer-card folded'} aria-live="polite">
+            <button className="answer-q" onClick={() => setCardOpen((o) => !o)} aria-expanded={cardOpen} title={cardOpen ? 'Fold the answer' : 'Open the answer'}>
+              <span>{card.q}</span>
+              <i>{cardOpen ? '–' : '+'}</i>
+            </button>
+            <p className="answer-head">{card.head}</p>
+            {cardOpen && (
+              <>
+                {card.lines.map((l) => (
+                  <p key={l} className="answer-line">{l}</p>
+                ))}
+                {focus !== tree.rootId && <p className="answer-scope">Within the branch you're in. Press Esc or tap Now to see the whole map.</p>}
+                {card.isolate && (
+                  <button className="chip answer-go isolate" onClick={() => isolateSet(card.isolate.ids, card.isolate.label)}>
+                    {card.isolate.button ?? `Isolate these ${card.isolate.ids.length.toLocaleString()}`} →
+                  </button>
+                )}
+                {card.target && tree.nodes[card.target.id] && (
+                  <button
+                    className="chip answer-go"
+                    onClick={() => {
+                      setSelectedId(card.target.id)
+                      openDetails()
+                    }}
+                  >
+                    {card.target.label} →
+                  </button>
+                )}
+              </>
+            )}
+          </section>
+        )}
         {view === 'web' ? (
           <div className="legend">
             {[
@@ -1285,10 +1562,15 @@ export default function App() {
         ) : (
           <div className="legend">
             {ARCHETYPE_ORDER.map((a) => (
-              <span key={a}>
+              <button
+                key={a}
+                className="legend-item"
+                title={`Isolate the realities that end ${ARCHETYPES[a].name}`}
+                onClick={() => isolateSet(Object.values(tree.nodes).filter((n) => !n.children.length && n.archetype === a).map((n) => n.id), `ends ${ARCHETYPES[a].name}`)}
+              >
                 <i style={{ background: ARCHETYPES[a].color, boxShadow: `0 0 8px ${ARCHETYPES[a].color}` }} />
                 {ARCHETYPES[a].name}
-              </span>
+              </button>
             ))}
             <span className="hint">
               {view === 'possibilities'
@@ -1302,7 +1584,9 @@ export default function App() {
                 : view === 'honeycomb'
                 ? 'One cell per reality, no gaps · wedge size = how many realities end that way · brightness = how likely each is · likeliest at the centre · click a cell'
                 : view === 'mindmap'
-                ? 'Every event, joined by what it makes more likely (teal) or less likely (red) · nearer the centre = earlier · click an event to trace it · hover a link to read it'
+                ? 'Your futures clustered into storylines · % = share of futures on each branch · click a storyline to isolate it, then switch layouts to trace it'
+                : view === 'terrain'
+                ? 'Across = shocks from outside · into the map = how hot it ran · height and colour = score for you · gold frame = the ends-well line · click a cliff to isolate it'
                 : view === 'hexagon'
                 ? 'Each facet = similar endings · neighbours are near-identical realities · the facet you look at opens up · click a facet to look there'
                 : view === 'fractal'
@@ -1348,14 +1632,14 @@ export default function App() {
         onFork={forkHere}
         onEditFork={(id) => {
           setEditingFork(id)
-          setShowVars(true)
+          openVars()
         }}
         onRemoveFork={removeFork}
       />
       ) : (
         <div />
       )}
-        {showVars && (
+        {showVars && !phone && (
           <Splitter
             side="left"
             at={lw}
@@ -1365,7 +1649,7 @@ export default function App() {
             onReset={() => setLeftW(LEFT.def)}
           />
         )}
-        {showDetails && (
+        {showDetails && !phone && (
           <Splitter
             side="right"
             at={rw}
@@ -1382,6 +1666,68 @@ export default function App() {
 // ---------- left: the variables ----------
 
 // The directions the user is weighing. Each one becomes a first branch of the tree.
+// Recent events already causing delays, blockers or risks. Each one hits every
+// reality from Now: how hard, and for how long, is the user's call.
+function Adversity({ scenario, onScenario }) {
+  const list = scenario.adversity ?? []
+  const set = (id, patch) => onScenario((sc) => ({ ...sc, adversity: (sc.adversity ?? []).map((a) => (a.id === id ? { ...a, ...patch } : a)) }))
+  const remove = (id) => onScenario((sc) => ({ ...sc, adversity: (sc.adversity ?? []).filter((a) => a.id !== id) }))
+  const add = () => onScenario((sc) => ({ ...sc, adversity: [...(sc.adversity ?? []), newAdversity()].slice(0, MAX_ADVERSITY) }))
+  const hard = (x) => (x < 25 ? 'A nuisance' : x < 50 ? 'Noticeable' : x < 75 ? 'Serious' : 'Severe')
+  return (
+    <div className="adversity">
+      <small className="sc-sub">Adversarial events</small>
+      <small className="note">Recent events causing delays, blockers or risks. They hit every reality from Now.</small>
+      {list.map((a, i) => (
+        <div className="adv-row" key={a.id}>
+          <div className="dir-top">
+            <i />
+            <input
+              className="text"
+              type="text"
+              value={a.label}
+              placeholder="e.g. Visa paperwork stuck, a key client paused"
+              aria-label={`Adversarial event ${i + 1}`}
+              onChange={(e) => set(a.id, { label: e.target.value })}
+            />
+            <button className="icon" title="Remove this event" onClick={() => remove(a.id)}>
+              ×
+            </button>
+          </div>
+          <div className="adv-kinds" role="group" aria-label="What it does">
+            {Object.entries(ADVERSITY_KINDS).map(([k, d]) => (
+              <button key={k} className={a.kind === k ? 'on' : ''} title={d.text} onClick={() => set(a.id, { kind: k })}>
+                {d.name}
+              </button>
+            ))}
+          </div>
+          <div className="var-head">
+            <label>How hard it hits</label>
+            <output>{hard(a.sev ?? 50)}</output>
+          </div>
+          <input type="range" min={0} max={100} step={1} value={a.sev ?? 50} onChange={(e) => set(a.id, { sev: Number(e.target.value) })} aria-label={`How hard ${a.label || 'this event'} hits`} />
+          <div className="var-head">
+            <label>{a.kind === 'risk' ? 'How long it hangs over you' : 'How long it lasts'}</label>
+          </div>
+          <div className="presets" role="group" aria-label="How long it lasts">
+            {ADVERSITY_MONTHS.map((m) => (
+              <button key={m} className={(a.months ?? 6) === m ? 'on' : ''} onClick={() => set(a.id, { months: m })}>
+                {m < 12 ? `${m}mo` : `${m / 12}y`}
+              </button>
+            ))}
+          </div>
+        </div>
+      ))}
+      {list.length < MAX_ADVERSITY && (
+        <button className="chip add-dir" onClick={add}>
+          + Add an adversarial event
+        </button>
+      )}
+      {list.some((a) => !a.label.trim()) && <small className="note">Name an event to include it in the realities.</small>}
+    </div>
+  )
+}
+
 function Directions({ scenario, onScenario }) {
   const list = scenario.directions ?? []
   const [open, setOpen] = useState(null)
@@ -1511,8 +1857,10 @@ function DirectionCompare({ tree, onSelect, sameTraits }) {
   )
 }
 
-function VariablesPanel({ values, onChange, groups, words, scenario, onScenario, realities, editingFork, onStopEditing, onHide, onReset, horizon, onHorizon, milestones, onMilestones }) {
+function VariablesPanel({ weights, view, onView, values, onChange, groups, words, scenario, onScenario, realities, phone, editingFork, onStopEditing, onHide, onReset, horizon, onHorizon, milestones, onMilestones }) {
   const [editWords, setEditWords] = useState(false)
+  // The custom reality count being typed, before Grow commits it (null when not editing).
+  const [customCount, setCustomCount] = useState(null)
   const setCustom = (kind, key, patch) =>
     onScenario((sc) => {
       const prev = sc.custom?.[kind] ?? {}
@@ -1558,18 +1906,13 @@ function VariablesPanel({ values, onChange, groups, words, scenario, onScenario,
             type="text"
             placeholder="Name it, e.g. Go freelance next spring"
             value={scenario.name}
-            onChange={(e) => onScenario((sc) => ({ ...sc, name: e.target.value }))}
+            onChange={(e) => {
+              const name = e.target.value
+              // Until the user picks a type themselves, follow what they describe.
+              const guess = suggestType(name)
+              onScenario((sc) => ({ ...sc, name, type: !sc.typePicked && guess ? guess : sc.type }))
+            }}
           />
-          <Directions scenario={scenario} onScenario={onScenario} />
-          <small className="sc-sub">What kind of decision is it?</small>
-          <div className="pills sc-types" role="group" aria-label="Scenario type">
-            {SCENARIO_TYPES.map((t) => (
-              <button key={t.id} className={scenario.type === t.id ? 'on' : ''} title={t.blurb} onClick={() => onScenario((sc) => ({ ...sc, type: t.id }))}>
-                {t.name}
-              </button>
-            ))}
-          </div>
-          <small className="note">{words.type.blurb} Each type has its own variables. Switch off any that do not apply, or add your own at the bottom.</small>
           <div className="sc-actions">
             <button className={editWords ? 'chip on' : 'chip'} onClick={() => setEditWords((x) => !x)}>
               {editWords ? '✓ Done editing words' : '✎ Use my own words'}
@@ -1581,8 +1924,47 @@ function VariablesPanel({ values, onChange, groups, words, scenario, onScenario,
             )}
           </div>
           {editWords && <small className="note">Rename any variable, its slider ends, or any event so they describe your situation.</small>}
+          <Directions scenario={scenario} onScenario={onScenario} />
+          <Adversity scenario={scenario} onScenario={onScenario} />
+          <small className="sc-sub">What kind of decision is it?</small>
+          <div className="pills sc-types" role="group" aria-label="Scenario type">
+            {SCENARIO_TYPES.map((t) => (
+              <button
+                key={t.id}
+                className={scenario.type === t.id ? 'on' : ''}
+                title={t.blurb}
+                onClick={() => onScenario((sc) => ({ ...sc, type: t.id, typePicked: true }))}
+              >
+                {t.id === 'other' && scenario.type === 'other' && scenario.typeName?.trim() ? `Other: ${scenario.typeName.trim()}` : t.name}
+              </button>
+            ))}
+          </div>
+          {scenario.type === 'other' && (
+            <input
+              className="text"
+              type="text"
+              placeholder="What kind of decision is it? (optional)"
+              aria-label="Name this kind of decision"
+              value={scenario.typeName ?? ''}
+              onChange={(e) => onScenario((sc) => ({ ...sc, typeName: e.target.value }))}
+            />
+          )}
+          {(() => {
+            const guess = suggestType(scenario.name)
+            const t = SCENARIO_TYPES.find((x) => x.id === guess)
+            return t && guess !== scenario.type ? (
+              <div className="sc-guess">
+                Sounds like <b>{t.name}</b>
+                <button className="chip" onClick={() => onScenario((sc) => ({ ...sc, type: guess, typePicked: true }))}>
+                  Switch
+                </button>
+              </div>
+            ) : null
+          })()}
+          <small className="note">{words.type.blurb} The variables below change with the type. Switch off any that do not apply, or add your own at the bottom.</small>
         </section>
       )}
+      <WhatMatters words={words} weights={weights} custom={Boolean(scenario.weights)} onScenario={onScenario} hasDirections={(scenario.directions ?? []).some((d) => d.label.trim())} view={view} onView={onView} />
       <section className="count" title="How many realities to grow and draw. Fewer is easier to read; 1,000 shows the full spread.">
         <div className="var-head">
           <label>Realities on the map</label>
@@ -1590,13 +1972,62 @@ function VariablesPanel({ values, onChange, groups, words, scenario, onScenario,
         </div>
         <div className="presets" role="group" aria-label="How many realities">
           {REALITY_COUNTS.map((c) => (
-            <button key={c} className={(scenario.count ?? 1000) === c ? 'on' : ''} disabled={Boolean(editingFork)} onClick={() => onScenario((sc) => ({ ...sc, count: c }))}>
+            <button key={c} className={(scenario.count ?? 1000) === c && !customCount ? 'on' : ''} disabled={Boolean(editingFork)} onClick={() => { setCustomCount(null); onScenario((sc) => ({ ...sc, count: c })) }}>
               {c.toLocaleString()}
             </button>
           ))}
+          <button
+            className={customCount != null || !REALITY_COUNTS.includes(scenario.count ?? 1000) ? 'on' : ''}
+            disabled={Boolean(editingFork)}
+            title={`Any number from ${COUNT_RANGE.min} to ${COUNT_RANGE.max.toLocaleString()}`}
+            onClick={() => setCustomCount(String(scenario.count ?? 1000))}
+          >
+            Custom
+          </button>
         </div>
-        {realities !== (scenario.count ?? 1000) && (
-          <small className="note">The tree branches a whole number of ways at each step, so it lands as close as it can.</small>
+        {(customCount != null || !REALITY_COUNTS.includes(scenario.count ?? 1000)) && (
+          <form
+            className="count-custom"
+            noValidate
+            onSubmit={(e) => {
+              e.preventDefault()
+              const c = clampCount(customCount ?? scenario.count)
+              setCustomCount(null)
+              onScenario((sc) => ({ ...sc, count: c }))
+            }}
+          >
+            <input
+              className="text"
+              type="number"
+              inputMode="numeric"
+              min={COUNT_RANGE.min}
+              max={COUNT_RANGE.max}
+              step={1}
+              aria-label="How many realities"
+              value={customCount ?? scenario.count ?? 1000}
+              disabled={Boolean(editingFork)}
+              onChange={(e) => setCustomCount(e.target.value)}
+              autoFocus={customCount != null}
+            />
+            <button className="chip" type="submit" disabled={Boolean(editingFork) || customCount == null}>
+              Grow
+            </button>
+          </form>
+        )}
+        {customCount != null && customCount !== '' && clampCount(customCount) !== Number(customCount) && (
+          <small className="note">
+            Pick a whole number from {COUNT_RANGE.min} to {COUNT_RANGE.max.toLocaleString()}. Grow uses {clampCount(customCount).toLocaleString()}.
+          </small>
+        )}
+        {phone && (scenario.count ?? 1000) > PHONE_MAX_COUNT ? (
+          <small className="note">On a phone the map draws at most {PHONE_MAX_COUNT.toLocaleString()} realities, so it stays smooth. Open it on a computer to see all {(scenario.count ?? 1000).toLocaleString()}.</small>
+        ) : realities !== (scenario.count ?? 1000) && (
+          <small className="note">
+            You asked for {(scenario.count ?? 1000).toLocaleString()}; it lands at {realities.toLocaleString()}. The tree branches a whole number of ways at each step, so it gets as close as it can.
+          </small>
+        )}
+        {!phone && (scenario.count ?? 1000) > SLOW_COUNT && (
+          <small className="note">Above {SLOW_COUNT.toLocaleString()} the map may feel slower to turn. The odds barely change past 1,000.</small>
         )}
       </section>
       <section className="horizon" title="How far ahead to look. The tree always has five steps after Now; a longer horizon spaces them further apart.">
@@ -1674,8 +2105,9 @@ function VariablesPanel({ values, onChange, groups, words, scenario, onScenario,
           </button>
         </section>
       )}
-      {groups.map((g) => (
-        <details key={g.id} open className="var-group" style={{ '--g': GROUP_COLORS[g.id] ?? '#b26bff' }}>
+      {groups.map((g, gi) => (
+        // Keyed by the decision type, so a new type's sections fade in one after another.
+        <details key={`${words.type.id}:${g.id}`} open className="var-group" style={{ '--g': GROUP_COLORS[g.id] ?? '#b26bff', animationDelay: `${gi * 70}ms` }}>
           <summary>
             <span>{g.title}</span>
             <small>{g.subtitle}</small>
@@ -1889,12 +2321,18 @@ function RealityPanel({ sameTraits, metric, tree, seed, nodeId, focusId, onSelec
       {n.depth === 0 && tree.directions.length > 0 && <DirectionCompare tree={tree} onSelect={onDrill} sameTraits={sameTraits} />}
 
       <div className="stats">
+        <Stat label="For you" value={`${n.score.toFixed(0)} / 100`} bar={n.score} color="#ffc53d" />
         <Stat label={metric} value={`×${n.state.wealth.toFixed(1)}`} />
         <Stat label="Fulfilment" value={n.state.fulfil.toFixed(0)} bar={n.state.fulfil} color="#2fe0b0" />
         <Stat label="Stress" value={n.state.stress.toFixed(0)} bar={n.state.stress} color="#ff4d5e" />
         <Stat label="Energy" value={n.state.energy.toFixed(0)} bar={n.state.energy} color="#ffc53d" />
         <Stat label="Runway" value={`${Math.max(0, n.state.runway).toFixed(0)} mo`} />
       </div>
+      {n.strain && (
+        <p className="strain">
+          ⚠ Running hot: stress {n.state.stress.toFixed(0)}, energy {n.state.energy.toFixed(0)}. Close to burnout, even though it shows as {ARCHETYPES[n.archetype].name}.
+        </p>
+      )}
 
       <div className="actions">
         {nodeId !== focusId && !isLeaf && (
@@ -2063,6 +2501,56 @@ function FactorPanel({ web, id, onSelect, onHide }) {
         </>
       )}
     </aside>
+  )
+}
+
+// ---------- what matters to you ----------
+// Where each priority is best seen, and why.
+const LOOK = {
+  money: [['fractal', 'whether a small edge snowballs'], ['galaxy', 'the rare big wins'], ['cone', 'how far the upside runs']],
+  fulfil: [['mindmap', 'the storylines that lead somewhere good'], ['hourglass', 'which first move leads there']],
+  calm: [['terrain', 'where pressure tips you over a cliff'], ['lanes', 'what leads to burnout'], ['coral', 'the dead ends to avoid']],
+  energy: [['coral', 'where futures break down'], ['lanes', 'what leads to burnout']],
+  security: [['terrain', 'how much pressure your plan can take'], ['cone', 'how bad the downside gets'], ['coral', 'the dead ends to avoid']],
+}
+const VIEW_NAME = Object.fromEntries(VIEWS.map(([k, n]) => [k, n]))
+
+function WhatMatters({ words, weights, custom, onScenario, hasDirections, view, onView }) {
+  const total = CRITERIA.reduce((a, [k]) => a + weights[k], 0) || 1
+  const ranked = [...CRITERIA].sort((a, b) => weights[b[0]] - weights[a[0]])
+  const picks = []
+  if (hasDirections) picks.push(['hourglass', 'which direction suits what matters to you'])
+  for (const [k] of ranked.slice(0, 2)) for (const x of LOOK[k]) if (!picks.some((p) => p[0] === x[0])) picks.push(x)
+  const set = (k, x) => onScenario((sc) => ({ ...sc, weights: { ...weights, [k]: x } }))
+  return (
+    <section className="values" title="Every reality gets a score out of 100 from these. A future ends well for you when it scores 60 or more.">
+      <div className="var-head">
+        <label>What matters to you</label>
+        <small>{custom ? 'Your weights' : `Usual for ${words.type.name.toLowerCase()}`}</small>
+      </div>
+      {CRITERIA.map(([k, label]) => (
+        <div className="value-row" key={k}>
+          <span>{k === 'money' ? words.metric : label}</span>
+          <input type="range" min={0} max={100} step={5} value={weights[k]} onChange={(e) => set(k, Number(e.target.value))} aria-label={`How much ${k === 'money' ? words.metric : label} matters`} />
+          <output>{Math.round((100 * weights[k]) / total)}%</output>
+        </div>
+      ))}
+      {custom && (
+        <button className="link small" onClick={() => onScenario((sc) => ({ ...sc, weights: null }))}>
+          Back to the usual weights
+        </button>
+      )}
+      <div className="look">
+        <span>Where to look</span>
+        {picks.slice(0, 3).map(([k, why]) => (
+          <button key={k} className={view === k ? 'chip on' : 'chip'} onClick={() => onView(k)} title={`${VIEW_NAME[k]}: ${why}`}>
+            {VIEW_NAME[k]}
+            <small>{why}</small>
+          </button>
+        ))}
+      </div>
+      <small className="note">A future ends well for you when it scores {GOOD_SCORE} or more out of 100 on these. The answer cards and Details use that score.</small>
+    </section>
   )
 }
 

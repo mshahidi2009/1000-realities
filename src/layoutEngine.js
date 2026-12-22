@@ -3,6 +3,7 @@
 // shape shares.
 //
 //   routeView      - the question you are asking -> the view that answers it
+//   outness        - how far out on the Possibilities sphere an ending sits
 //   possibilities  - a Fibonacci sphere: every ending on an evenly spread lattice,
 //                    likely ones near the core, long shots and wild swings on the
 //                    outer shell, each kind of ending its own band
@@ -50,19 +51,25 @@ function endings(tree, ids, focus) {
 }
 
 // ---------- the router ----------
+// The questions themselves live in insights.js, so the menu and the answer cards
+// use the same words. Each question opens the view that answers it best.
 
-export const QUESTIONS = [
-  { id: 'auto', name: 'Pick for me', blurb: 'Compare when you have two or more directions, otherwise Possibilities' },
-  { id: 'possible', name: 'What could happen?', view: 'possibilities', blurb: 'Branching futures and their odds' },
-  { id: 'sequence', name: 'How does it unfold?', view: 'strands', blurb: 'Step by step, from Now to the horizon' },
-  { id: 'system', name: 'What drives what?', view: 'mindmap', blurb: 'Events joined by cause and effect' },
-  { id: 'compare', name: 'Which option?', view: 'compare', blurb: 'Your directions pulling against each other' },
-]
+export const ROUTE = {
+  story: 'mindmap', likely: 'honeycomb', spread: 'possibilities', compare: 'compare', time: 'strands',
+  decided: 'coral', why: 'web', pressure: 'terrain', chaos: 'fractal',
+}
 
 export function routeView(question, tree) {
-  const q = QUESTIONS.find((x) => x.id === question)
-  if (q?.view) return q.view
-  return tree.directions.length >= 2 ? 'compare' : 'possibilities'
+  if (ROUTE[question]) return ROUTE[question]
+  return tree.directions.length >= 2 ? 'compare' : 'mindmap'
+}
+
+// How far out on the Possibilities sphere an ending sits, 0 (core) to 1 (shell):
+// unlikely and volatile endings sit far out, likely and steady ones near the core.
+export function outness(leaves) {
+  const maxP = Math.max(1e-12, ...leaves.map((n) => n.p))
+  const maxVol = Math.max(1e-6, ...leaves.map((n) => n.vol))
+  return (n) => clamp(0.72 * (1 - Math.sqrt(n.p / maxP)) + 0.28 * (n.vol / maxVol), 0, 1)
 }
 
 // ---------- possibilities: the Fibonacci sphere ----------
@@ -70,13 +77,13 @@ export function routeView(question, tree) {
 const R_CORE = 38
 const R_SHELL = 132
 
-export function buildPossibilities({ tree, ids, focus, selected }) {
+export function buildPossibilities({ tree, ids, focus, selected, phone }) {
   const { f, leaves } = endings(tree, ids, focus)
   if (!leaves.length || (leaves.length === 1 && leaves[0].id === focus)) {
     return { nodes: [{ id: focus, kind: 'reality', n: f, x: 0, y: 0, z: 0, color: '#e8ecf5', val: 3, bright: 1 }], links: [], decor: null }
   }
   const maxP = Math.max(...leaves.map((n) => n.p))
-  const maxVol = Math.max(1e-6, ...leaves.map((n) => n.vol))
+  const far = outness(leaves)
   // The commonest kind of ending takes the top of the sphere (the primary vector),
   // the rarest the bottom; within a band, likelier endings come first.
   const share = {}
@@ -92,9 +99,7 @@ export function buildPossibilities({ tree, ids, focus, selected }) {
     const ring = Math.sqrt(1 - y * y)
     const phi = i * golden
     const rel = Math.sqrt(n.p / maxP)
-    // Unlikely and volatile endings sit far out; likely, steady ones near the core.
-    const out = clamp(0.72 * (1 - rel) + 0.28 * (n.vol / maxVol), 0, 1)
-    const r = R_CORE + (R_SHELL - R_CORE) * out
+    const r = R_CORE + (R_SHELL - R_CORE) * far(n)
     const on = n.id === selected
     const bright = on ? 1 : 0.14 + 0.86 * rel
     nodes.push({
@@ -134,8 +139,9 @@ export function buildPossibilities({ tree, ids, focus, selected }) {
     ring(R_CORE + 12, [0, 0, 0], 0x5aa9ff, 0.35)
     ring(R_SHELL, [0, 0, 0], 0x39425c, 0.5)
     ring(R_SHELL, [Math.PI / 2, 0, 0], 0x262e44, 0.4)
-    g.add(sprite('likely, steady · near the core', 4, '#7fb8ff', new THREE.Vector3(0, -6, R_CORE + 14)))
-    g.add(sprite('long shots, wild swings · outer shell', 4, '#7f8aa3', new THREE.Vector3(0, -6, R_SHELL + 6)))
+    const h = phone ? 8 : 4
+    g.add(sprite(phone ? 'likely · core' : 'likely, steady · near the core', h, '#7fb8ff', new THREE.Vector3(0, -6, R_CORE + 14)))
+    g.add(sprite(phone ? 'long shots · shell' : 'long shots, wild swings · outer shell', h, '#7f8aa3', new THREE.Vector3(0, -6, R_SHELL + 6)))
     return g
   }
   return { nodes, links, decor, camera: { x: 0.55, y: 0.35, z: 1 } }
@@ -156,10 +162,37 @@ function polePositions(k) {
 }
 
 export function buildCompare(args) {
-  const { tree, focus } = args
+  const { tree, focus, phone } = args
   // Directions split at the first step, so they can only be compared from Now.
-  if (tree.directions.length >= 2 && tree.nodes[focus].depth === 0) return compareDirections(args)
-  return compareTradeoff(args)
+  const data = tree.directions.length >= 2 && tree.nodes[focus].depth === 0 ? compareDirections(args) : compareTradeoff(args)
+  return phone ? upright(data) : data
+}
+
+// A phone is tall and narrow, so stand the constellation on end: the first pole
+// at the top, the second at the bottom, and what ran up the page runs across it.
+function upright(data) {
+  const turn = (o) => {
+    const { x, y } = o
+    o.x = y
+    o.y = -x
+  }
+  for (const n of data.nodes) if (n.kind !== 'axis') turn(n)
+  for (const n of data.nodes.filter((n) => n.kind === 'axis')) {
+    n.x = 0
+    n.y = n.id === 'cmp:axis' ? POLE_R + 52 : -POLE_R - 52
+    if (n.short) n.label = n.short
+  }
+  const decor = data.decor
+  return {
+    ...data,
+    camera: { x: 0, y: 0, z: 1 },
+    decor: decor && (() => {
+      const g = decor()
+      // The same quarter turn as the nodes: (x, y) -> (y, -x).
+      g.rotation.z = -Math.PI / 2
+      return g
+    }),
+  }
 }
 
 function compareDirections({ tree, ids, focus, selected }) {
@@ -229,6 +262,7 @@ function compareDirections({ tree, ids, focus, selected }) {
   nodes.push({
     id: 'cmp:axis', kind: 'axis', x: 0, y: 2.2 * 62 + 26, z: 0, val: 0.01, color: '#000000', pin: true,
     label: k === 2 ? `← likelier with ${names[0]} · either way · likelier with ${names[1]} →` : 'Each ending sits nearest the direction that makes it likeliest',
+    short: k === 2 ? `↑ likelier with ${names[0]} · ↓ with ${names[1]}` : 'Nearest the direction that makes it likeliest',
   })
   const decor = () => {
     const g = new THREE.Group()
@@ -277,8 +311,8 @@ function compareTradeoff({ tree, ids, focus, selected, metric }) {
     })
   }
   nodes.push(
-    { id: 'cmp:axis', kind: 'axis', x: 0, y: 150, z: 0, val: 0.01, color: '#000000', pin: true, label: `← trades wellbeing for ${metric.toLowerCase()} · balanced · trades ${metric.toLowerCase()} for wellbeing →` },
-    { id: 'cmp:axis2', kind: 'axis', dim: true, x: 0, y: -150, z: 0, val: 0.01, color: '#000000', pin: true, label: 'compared with the typical reality here · higher = better on both · lower = worse on both' },
+    { id: 'cmp:axis', kind: 'axis', x: 0, y: 150, z: 0, val: 0.01, color: '#000000', pin: true, label: `← trades wellbeing for ${metric.toLowerCase()} · balanced · trades ${metric.toLowerCase()} for wellbeing →`, short: `↑ more ${metric.toLowerCase()} · ↓ more wellbeing` },
+    { id: 'cmp:axis2', kind: 'axis', dim: true, x: 0, y: -150, z: 0, val: 0.01, color: '#000000', pin: true, label: 'compared with the typical reality here · higher = better on both · lower = worse on both', short: 'right = better on both · left = worse' },
   )
   return { nodes, links: [], decor: null, camera: { x: 0, y: 0.2, z: 1 }, compare: 'tradeoff', fromDirection: tree.nodes[focus].depth > 0 && tree.directions.length >= 2 }
 }
