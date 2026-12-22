@@ -446,4 +446,9 @@ input.text.inline { padding: 3px 6px; font-size: 12px; }
 .isolate-bar b { color: #fff; }
 .isolate-bar .chip { padding: 3px 12px; }
 .answer-go.isolate { border-color: rgba(178, 107, 255, 0.6); color: #e3c8ff; margin-right: 6px; }
-.app.phone .isolate-bar { top: calc(150px + env(safe-area-inset-top)); }
+.app.phone .isolate-bar {
+  top: calc(126px + env(safe-area-inset-top)); left: 8px; right: 8px; max-width: none; transform: none;
+  padding: 5px 6px 5px 12px; border-radius: 12px;
+}
+.app.phone .isolate-bar > span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.app.phone .isolate-bar .chip { flex: none; }

@@ -44,7 +44,7 @@ function pressureOf(tree, leaf) {
   return { pressure: p, peak }
 }
 
-export function buildTerrain({ tree, ids, focus, selected }) {
+export function buildTerrain({ tree, ids, focus, selected, phone }) {
   const vis = new Set(ids)
   const under = new Set()
   for (let cur = focus, stack = [focus]; stack.length; ) {
@@ -160,9 +160,16 @@ export function buildTerrain({ tree, ids, focus, selected }) {
   })
   if (cliff) nodes.push({ id: 'terrain:cliff', kind: 'cliff', x: cliff.at[0], y: cliff.at[1], z: cliff.at[2], color: '#ff4d5e', val: 2.5, cliff })
   const axis = (id, label, x, y, z) => nodes.push({ id, kind: 'axis', label, x, y, z, color: '#05070d', val: 0.01 })
-  axis('terrain:ax', 'More pressure from outside →', 0, yOf(0) - 10, D / 2 + 18)
-  axis('terrain:az', 'Ran hotter (peak stress) →', -W / 2 - 40, yOf(0) - 10, 0)
-  axis('terrain:ay', `Score for you ↑ (${GOOD_SCORE}+ ends well)`, -W / 2 - 20, yOf(100) + 8, -D / 2)
+  if (phone) {
+    // Short names kept inside the map's width, so they can be drawn big enough to read.
+    axis('terrain:ax', 'Outside shocks →', W / 4, yOf(0) - 6, D / 2 + 18)
+    axis('terrain:az', 'Ran hotter ↓', -W / 4 - 20, yOf(0) - 6, D / 2 + 18)
+    axis('terrain:ay', `Score for you ↑ (${GOOD_SCORE}+ is good)`, -W / 2 + 70, yOf(100) + 14, -D / 2)
+  } else {
+    axis('terrain:ax', 'More pressure from outside →', 0, yOf(0) - 10, D / 2 + 18)
+    axis('terrain:az', 'Ran hotter (peak stress) →', -W / 2 - 40, yOf(0) - 10, 0)
+    axis('terrain:ay', `Score for you ↑ (${GOOD_SCORE}+ ends well)`, -W / 2 - 20, yOf(100) + 8, -D / 2)
+  }
 
   const decor = () => {
     const g = new THREE.Group()

@@ -150,8 +150,50 @@ function beatLines(tree, beats) {
   return keep.map((b, i) => (i === 1 && keep.length < out.length ? `… ${beatText(tree, b)}` : beatText(tree, b)))
 }
 
-export function buildStorylines({ tree, ids, focus, selected }) {
+// On a phone a wide family tree shrinks until its labels can't be read, so the same
+// storylines read as an indented outline instead: one row each, narrow and tall.
+function outline({ tree, st, focus, selected }) {
+  const IN = 11
+  const LINE = 4.7
+  const cut = (t) => (t.length > 34 ? `${t.slice(0, 33)}…` : t)
+  const nodes = []
+  const links = []
+  let y = 0
+  const add = (s, depth) => {
+    const isEnd = !s.children.length && Boolean(s.parent)
+    const share = `${Math.round(s.p * 100)}%`
+    const beats = beatLines(tree, s.beats)
+    const last = beats.length > 1 ? [beats[0], beats.at(-1)] : beats
+    const text = !s.parent ? [focus === tree.rootId ? 'Now' : 'Here'] : isEnd ? last.map(cut) : [cut(`${share} · ${s.beats[0]?.lead.event?.label ?? 'Here'}`)]
+    const end = isEnd ? `${share} · ${ARCHETYPES[s.top].name} · for you ${Math.round(s.score)}` : null
+    const tall = (text.length + (end ? 1 : 0)) * LINE + 6.5
+    const color = isEnd ? ARCHETYPES[s.top].color : s.parent ? '#c9d1e3' : '#e8ecf5'
+    nodes.push({
+      id: s.id, kind: 'story', seg: s, x: depth * IN, y: -(y + tall / 2), z: 0, color, val: 0.5 + 2 * s.p,
+      text: end ? [end, ...text] : text, end: null, isEnd, side: true,
+      pick: [...s.leaves].sort((a, b) => tree.nodes[b].p - tree.nodes[a].p)[0],
+      lit: s.leaves.includes(selected),
+    })
+    if (s.parent) {
+      links.push({
+        source: s.parent.id, target: s.id, kind: 'story',
+        color: dim(isEnd ? color : '#8fa6d6', 0.35 + 0.65 * Math.sqrt(s.p)), width: 0.3 + 2 * s.p,
+      })
+    }
+    y += tall
+    ;[...s.children].sort((a, b) => b.p - a.p).forEach((c) => add(c, depth + 1))
+  }
+  add(st.top, 0)
+  for (const n of nodes) n.y += y / 2
+  // The labels hang to the right of their dots, so say how much room they take.
+  const wide = Math.max(...nodes.map((n) => n.x + 11 + 2.05 * Math.max(...n.text.map((t) => t.length))))
+  const box = { x: [-5, wide], y: [-y / 2, y / 2], z: [0, 0] }
+  return { nodes, links, decor: null, story: st, camera: { x: 0, y: 0, z: 1 }, box }
+}
+
+export function buildStorylines({ tree, ids, focus, selected, phone }) {
   const st = storylines(tree, ids, focus)
+  if (phone) return outline({ tree, st, focus, selected })
   const nodes = []
   const links = []
   const X = 130

@@ -82,6 +82,32 @@ const RIGHT = { def: 330, min: 260, max: 620 }
 const MIN_MAP = 320
 // Phones: the panels become sheets that slide up over the map, one at a time,
 // and the map draws at most PHONE_MAX_COUNT realities to stay smooth.
+// How a 1% better start has grown or shrunk by the end.
+const edgeWord = (a) => `${a >= 1.6 ? 'snowballs' : a <= 0.8 ? 'washes out' : 'holds'} ×${a.toFixed(1)}`
+
+// Frame the map inside the part of a phone screen the buttons and answer card leave clear.
+function fitClear(fg, view, known) {
+  const box = known ?? fg.getGraphBbox()
+  if (!box) return
+  const stage = fg.renderer().domElement.getBoundingClientRect()
+  let top = stage.top
+  document.querySelectorAll('.stage .topbar, .stage .isolate-bar').forEach((e) => { top = Math.max(top, e.getBoundingClientRect().bottom) })
+  const under = document.querySelector('.stage .answer-card')?.getBoundingClientRect().top ?? stage.bottom - 50
+  const clear = Math.max(160, under - top - 16)
+  const dir = new THREE.Vector3(view.x, view.y, view.z).normalize()
+  const right = new THREE.Vector3(0, 1, 0).cross(dir).normalize()
+  const up = dir.clone().cross(right)
+  const mid = new THREE.Vector3(...['x', 'y', 'z'].map((k) => (box[k][0] + box[k][1]) / 2))
+  const half = ['x', 'y', 'z'].map((k) => (box[k][1] - box[k][0]) / 2)
+  const reach = (v) => Math.abs(v.x) * half[0] + Math.abs(v.y) * half[1] + Math.abs(v.z) * half[2]
+  const tan = Math.tan((fg.camera().fov * Math.PI) / 360)
+  const d = Math.max((reach(up) * stage.height) / (tan * clear), (reach(right) * stage.height) / (tan * stage.width * 0.95)) + reach(dir) * 0.5
+  // Slide the view so the map's middle sits in the middle of the clear part.
+  const off = ((top + under) / 2 - (stage.top + stage.height / 2)) * ((2 * d * tan) / stage.height)
+  const t = mid.addScaledVector(up, off)
+  fg.cameraPosition(t.clone().addScaledVector(dir, d), t, 700)
+}
+
 const PHONE_W = 720
 const PHONE_MAX_COUNT = 1000
 
@@ -309,6 +335,7 @@ export default function App() {
     // viewing angle fit first, then swing the camera round to that angle.
     const fg = fgRef.current
     // Strands carry their names to the right of the horizon, so leave room for them.
+    const snug = phone && ['mindmap', 'terrain', 'fractal'].includes(view)
     const pad = view === 'cone' ? 45 : view === 'strands' || view === 'mindmap' ? 150 : view === 'braid' ? 70 : 30
     const cam = treeData?.camera
     if (!fg) return
@@ -317,6 +344,10 @@ export default function App() {
     // Measure on the next drawn frame, once every node sits where it belongs.
     requestAnimationFrame(() => {
       fg.scene().updateMatrixWorld(true)
+      if (snug) {
+        fitClear(fg, cam ?? { x: 0, y: 0, z: 1 }, treeData?.box)
+        return
+      }
       if (!cam) {
         fg.zoomToFit(700, pad)
         return
@@ -392,9 +423,9 @@ export default function App() {
   }, [view, tree, focus, seed, milestones])
   const treeData = useMemo(() => {
     if (view === 'web') return null
-    if (LAYOUTS[view]) return LAYOUTS[view]({ tree, ids: visibleIds, focus, selected, zMode, traj, metric, milestones, drivers, mmFocus, sens })
+    if (LAYOUTS[view]) return LAYOUTS[view]({ tree, ids: visibleIds, focus, selected, zMode, traj, metric, milestones, drivers, mmFocus, sens, phone })
     return buildTreeView({ tree, ids: visibleIds, focus, selected, zMode, mode: view })
-  }, [tree, visibleIds, focus, selected, zMode, view, traj, metric, milestones, drivers, mmFocus, sens])
+  }, [tree, visibleIds, focus, selected, zMode, view, traj, metric, milestones, drivers, mmFocus, sens, phone])
 
   // Mind map links, read out in plain words.
   const mmLinkLabel = useCallback(
@@ -698,7 +729,8 @@ export default function App() {
   // On a phone, tapping something on the map slides its details up.
   const onNodeClick = (g) => {
     pickNode(g)
-    if (phone && g.kind !== 'driver' && g.kind !== 'axis') openDetails()
+    // A storyline or cliff narrows the map itself, so leave the map in view.
+    if (phone && !['driver', 'axis', 'story', 'cliff'].includes(g.kind)) openDetails()
   }
 
   useEffect(() => {
@@ -792,21 +824,25 @@ export default function App() {
       }
       if (g.kind === 'story') {
         const lines = g.end ? [...g.text, g.end] : g.text
-        const sp = sprite(lines.join('\n'), 4, g.end ? underGlow(g.color) : g.lit ? '#ffffff' : '#c9d0de', 'rgba(6,9,18,0.86)')
-        sp.padding = 3
+        const sp = sprite(lines.join('\n'), 4, g.end || g.isEnd ? underGlow(g.color) : g.lit ? '#ffffff' : '#c9d0de', 'rgba(6,9,18,0.86)')
+        sp.padding = g.side ? 2 : 3
         sp.borderRadius = 4
         sp.borderWidth = 0.4
-        sp.borderColor = g.end ? underGlow(g.color, 0.3) : g.lit ? 'rgba(255,255,255,0.5)' : 'rgba(80,92,120,0.6)'
+        sp.borderColor = g.end || g.isEnd ? underGlow(g.color, 0.3) : g.lit ? 'rgba(255,255,255,0.5)' : 'rgba(80,92,120,0.6)'
         sp.material.depthTest = false
         sp.renderOrder = 9
         // Endings read to the right of their dot; forks sit above theirs.
+        if (g.side) {
+          sp.position.x = sp.scale.x / 2 + 5
+          return sp
+        }
         const wide = Math.max(...lines.map((l) => l.length)) * 4 * 0.56
         sp.position.x = !g.seg.parent ? -14 : g.end ? wide / 2 + 6 : 0
         sp.position.y = !g.seg.parent || g.end ? 0 : 4 + lines.length * 2.6
         return sp
       }
       if (g.kind === 'cliff') {
-        const sp = sprite(`⚠ Cliff · ${g.cliff.count} realities fall here · click to isolate`, 4.6, '#ffd0d5', 'rgba(60,8,16,0.9)')
+        const sp = sprite(phone ? `⚠ Cliff · ${g.cliff.count} fall · tap` : `⚠ Cliff · ${g.cliff.count} realities fall here · click to isolate`, phone ? 11 : 4.6, '#ffd0d5', 'rgba(60,8,16,0.9)')
         sp.padding = 3
         sp.borderRadius = 4
         sp.borderWidth = 0.5
@@ -880,7 +916,7 @@ export default function App() {
         return sp
       }
       if (g.kind === 'channel' || g.kind === 'hex') return null
-      if (g.kind === 'axis') return sprite(g.label, 5, g.dim ? '#7f8aa3' : '#aab3c5')
+      if (g.kind === 'axis') return sprite(g.label, phone && view === 'terrain' ? 10 : 5, g.dim ? '#7f8aa3' : '#aab3c5')
       if (g.kind === 'driver') {
         const sp = sprite(g.label, 3.2, dim(g.color, 0.85))
         sp.position.y = 5
@@ -897,7 +933,10 @@ export default function App() {
       const isFocus = n.id === focus
       if (n.depth === 1 && n.direction != null && !isSel && !isFocus && view !== 'strands' && view !== 'all') {
         const c = DIR_COLORS[n.direction % DIR_COLORS.length]
-        const sp = sprite(`▸ ${tree.directions[n.direction]}`, 4.6, underGlow(c), 'rgba(6,9,18,0.82)')
+        // In the fractal the name shares its label with how far a 1% edge travels from here.
+        const a = g.sens?.final
+        const edge = a == null ? '' : phone ? `\n1% → ${a.toFixed(1)}%` : `\n1% edge ${edgeWord(a)}`
+        const sp = sprite(`▸ ${tree.directions[n.direction]}${edge}`, phone && view === 'fractal' ? 11 : 4.6, underGlow(c), 'rgba(6,9,18,0.82)')
         sp.padding = 2
         sp.borderRadius = 3
         sp.material.depthTest = false
@@ -910,9 +949,8 @@ export default function App() {
       }
       if (g.sens && !isSel) {
         const a = g.sens.final
-        const word = a >= 1.6 ? `snowballs ×${a.toFixed(1)}` : a <= 0.8 ? `washes out ×${a.toFixed(1)}` : `holds ×${a.toFixed(1)}`
         const c = a >= 1.6 ? '#ffb057' : a <= 0.8 ? '#5eead4' : '#c9d0de'
-        const sp = sprite(`${g.hinge ? '⚡ ' : ''}1% edge ${word}`, 4.2, underGlow(c), 'rgba(6,9,18,0.88)')
+        const sp = sprite(phone ? `${g.hinge ? '⚡ ' : ''}1% → ${a.toFixed(1)}%` : `${g.hinge ? '⚡ ' : ''}1% edge ${edgeWord(a)}`, phone ? 11 : 4.2, underGlow(c), 'rgba(6,9,18,0.88)')
         sp.padding = 2
         sp.borderRadius = 3
         sp.borderWidth = 0.4
@@ -923,7 +961,8 @@ export default function App() {
         return sp
       }
       if (g.hinge && !isSel) {
-        const sp = sprite(`⚡ ${g.hingeWord ?? 'Hinge'} · ${g.hinge.label}`, 4.2, underGlow('#ffe2a0'), 'rgba(6,9,18,0.88)')
+        const small = phone && view === 'fractal'
+        const sp = sprite(small ? '⚡' : `⚡ ${g.hingeWord ?? 'Hinge'} · ${g.hinge.label}`, small ? 8 : 4.2, underGlow('#ffe2a0'), 'rgba(6,9,18,0.88)')
         sp.padding = 2
         sp.borderRadius = 3
         sp.borderWidth = 0.4
@@ -946,7 +985,7 @@ export default function App() {
       sp.position.y = isSel ? 13 : 9
       return sp
     },
-    [selected, focus, tree, view, webLit, pivotId]
+    [selected, focus, tree, view, webLit, pivotId, phone]
   )
 
   const nodeLabel = useCallback(
