@@ -23,10 +23,9 @@ or venture, and watch about 1,000 realities grow over the horizon you choose, as
 - **What-if fork**: pin any node, flip variables for that branch only, and watch
   new sub-realities sprout (six branches per step below the fork).
 - **Reroll fate**: same variables, different luck.
-- **Asking** (top bar): pick the question and the map switches to the view that answers it.
-  *What could happen?* opens Possibilities, *How does it unfold?* opens Strands, *What drives
-  what?* opens the Mind map, and *Which option?* opens Compare. *Pick for me* chooses Compare
-  once you have two directions, and Possibilities otherwise.
+- **Asking** (top bar): pick a question and the map switches to the layout that answers it,
+  using the same questions as the answer cards. *Pick for me* chooses Compare once you have
+  two directions, and the Mind map otherwise.
 - **Possibilities**: every ending on a Fibonacci sphere. Likely, steady endings sit near the
   core, and long shots and wild swings sit on the outer shell. Each kind of ending takes its
   own band, with the commonest kind at the top.
