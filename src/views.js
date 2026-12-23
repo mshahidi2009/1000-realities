@@ -94,7 +94,9 @@ const PATH = '#ffffff'
 
 // ---------- tree views ----------
 
-export function buildTreeView({ tree, ids, focus, selected, zMode, mode }) {
+// strand: a clicked strand (bundle id) in Strands view. Every reality that passes through
+// it lights up, from Now to its ending; the rest of the map dims.
+export function buildTreeView({ tree, ids, focus, selected, zMode, mode, strand }) {
   const zf = makeZ(tree, zMode)
   const lanes = mode === 'cone' ? null : directionLanes(tree)
   const anc = pathTo(tree, focus)
@@ -168,15 +170,35 @@ export function buildTreeView({ tree, ids, focus, selected, zMode, mode }) {
       b.sz += pos.z * n.p
       if (n.p > b.top.p) b.top = n
     }
+    // The lit strand: the realities in the clicked bundle, everything they grew from and everything they grow into.
+    let lit = null
+    if (!cone && strand && bundles.has(strand)) {
+      const members = new Set(ids.filter((id) => !ancSet.has(id) && keyOf(id) === strand))
+      lit = new Set()
+      for (const id of ids) {
+        for (let cur = id; cur; cur = tree.nodes[cur]?.parent) {
+          if (members.has(cur)) {
+            lit.add(id)
+            break
+          }
+        }
+      }
+      for (const m of members) for (let cur = m; cur; cur = tree.nodes[cur]?.parent) lit.add(cur)
+      for (const b of bundles.values()) b.litP = 0
+      for (const id of ids) if (lit.has(id) && !ancSet.has(id)) bundles.get(keyOf(id)).litP += tree.nodes[id].p
+    }
     const maxShare = {}
     for (const b of bundles.values()) maxShare[b.depth] = Math.max(maxShare[b.depth] ?? 0, b.p)
     for (const b of bundles.values()) {
       const share = b.p / base
-      const bright = (cone ? 0.45 : 1) * (0.3 + 0.7 * Math.sqrt(b.p / maxShare[b.depth]))
+      const bright = lit
+        ? b.id === strand ? 1 : b.litP ? 0.4 + 0.6 * Math.sqrt(b.litP / b.p) : 0.08
+        : (cone ? 0.45 : 1) * (0.3 + 0.7 * Math.sqrt(b.p / maxShare[b.depth]))
       nodes.set(b.id, {
         id: b.id, kind: 'bundle', b: { ...b, share },
         x: b.sx / b.p, y: b.sy / b.p, z: b.sz / b.p,
         color: dim(ARCHETYPES[b.archetype].color, bright), val: cone ? 0.8 + share * 12 : 1 + share * 26, bright,
+        lit: lit ? b.id === strand ? 'focus' : b.litP > 0 : undefined,
       })
     }
     if (!cone) yScale = spreadHeight(nodes, lanes)
@@ -199,12 +221,24 @@ export function buildTreeView({ tree, ids, focus, selected, zMode, mode }) {
       const n = tree.nodes[id]
       if (!n.parent || !ids.includes(n.parent)) continue
       const k = `${keyOf(n.parent)}>${keyOf(id)}`
-      const f = flows.get(k) ?? { source: keyOf(n.parent), target: keyOf(id), p: 0, archetype: n.archetype }
+      const f = flows.get(k) ?? { source: keyOf(n.parent), target: keyOf(id), p: 0, litP: 0, archetype: n.archetype }
       f.p += n.p
+      if (lit && lit.has(id) && lit.has(n.parent)) f.litP += n.p
       flows.set(k, f)
     }
     const maxFlow = Math.max(...[...flows.values()].map((f) => f.p))
+    const maxLit = lit ? Math.max(1e-9, ...[...flows.values()].map((f) => f.litP)) : 0
     for (const f of flows.values()) {
+      if (lit) {
+        // Lit flows carry only the realities of the clicked strand; the rest fade back.
+        const on = f.litP > 0
+        links.push({
+          source: f.source, target: f.target, kind: 'strand', lit: on,
+          color: on ? dim(ARCHETYPES[f.archetype].color, 0.55 + 0.45 * Math.sqrt(f.litP / maxLit)) : dim(ARCHETYPES[f.archetype].color, 0.07),
+          width: on ? clamp(Math.sqrt(f.litP / base) * 9, 0.6, 8) : 0.3,
+        })
+        continue
+      }
       const rel = Math.sqrt(f.p / maxFlow)
       links.push({
         source: f.source, target: f.target, kind: 'strand',
@@ -214,7 +248,8 @@ export function buildTreeView({ tree, ids, focus, selected, zMode, mode }) {
   }
 
   // The selected reality's own path, drawn over the strands or cone.
-  const own = sel.filter((id) => !ancSet.has(id))
+  // With a strand lit, the strand itself is the path: no single reality is drawn over it.
+  const own = mode === 'strands' && strand ? [] : sel.filter((id) => !ancSet.has(id))
   own.forEach((id) => addReality(id, 1, 2.5))
   if (own.length) chain([anc.at(-1), ...own], PATH, 1.6)
 

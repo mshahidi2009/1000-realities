@@ -597,6 +597,9 @@ export default function App() {
     const kids = Object.fromEntries(f.children.slice(0, 8).map((c) => [c, run(tree.nodes[c], 80)]))
     return { here: run(f, 160), kids }
   }, [view, tree, focus, seed, milestones])
+  // Strands: the strand the user clicked, lit from Now to its endings (click it again to clear).
+  const [strandId, setStrandId] = useState(null)
+  useEffect(() => setStrandId(null), [view, tree, focus])
   // While a set is isolated, Terrain draws it on the full map's ground and keeps the full map's cliff.
   const terrainFull = useMemo(
     () => (view === 'terrain' && live ? buildTerrain({ tree: fullTree, ids: Object.keys(fullTree.nodes), focus: fullTree.rootId, selected: null, phone }) : null),
@@ -606,10 +609,10 @@ export default function App() {
     if (view === 'web') return null
     const data = LAYOUTS[view]
       ? LAYOUTS[view]({ tree, ids: visibleIds, focus, selected, zMode, traj, metric, milestones, drivers, mmFocus, sens, phone, terrainFull })
-      : buildTreeView({ tree, ids: visibleIds, focus, selected, zMode, mode: view })
+      : buildTreeView({ tree, ids: visibleIds, focus, selected, zMode, mode: view, strand: view === 'strands' ? strandId : null })
     if (COLLIDE_VIEWS.includes(view)) separate(data.nodes)
     return data
-  }, [tree, visibleIds, focus, selected, zMode, view, traj, metric, milestones, drivers, mmFocus, sens, phone, terrainFull])
+  }, [tree, visibleIds, focus, selected, zMode, view, traj, metric, milestones, drivers, mmFocus, sens, phone, terrainFull, strandId])
 
   // Mind map links, read out in plain words.
   const mmLinkLabel = useCallback(
@@ -903,9 +906,10 @@ export default function App() {
 
   // Back: undo the last step, whether that was isolating a set or drilling into a branch.
   const focusParent = tree.nodes[focus]?.parent
-  const backTo = live ? (live.prev ? live.prev.labels[live.prev.labels.length - 1] : 'all realities') : focusParent ? tree.labels[tree.nodes[focusParent].depth] : null
+  const backTo = strandId && view === 'strands' ? 'the whole map' : live ? (live.prev ? live.prev.labels[live.prev.labels.length - 1] : 'all realities') : focusParent ? tree.labels[tree.nodes[focusParent].depth] : null
   const goBack = () => {
-    if (live) {
+    if (strandId && view === 'strands') setStrandId(null)
+    else if (live) {
       setIsolate(live.prev ?? null)
       setFocusId(live.prevFocus && fullTree.nodes[live.prevFocus] ? live.prevFocus : 'r')
       fitOnStop.current = true
@@ -951,8 +955,9 @@ export default function App() {
         setSelectedId(g.pick)
         return
       }
-      // A strand: select its most likely reality, so its story shows on the right.
+      // A strand: light up every reality that passes through it, and show its most likely one on the right.
       if (g.kind === 'bundle') {
+        if (view === 'strands') setStrandId((s) => (s === g.id ? null : g.id))
         setSelectedId(g.b.top.id)
         return
       }
@@ -966,7 +971,8 @@ export default function App() {
   const onNodeClick = (g) => {
     pickNode(g)
     // A storyline or cliff narrows the map itself, so leave the map in view.
-    if (phone && !['driver', 'axis', 'story', 'cliff'].includes(g.kind)) openDetails()
+    // So does a strand in Strands view: it lights up on the map itself.
+    if (phone && !['driver', 'axis', 'story', 'cliff'].includes(g.kind) && !(view === 'strands' && g.kind === 'bundle')) openDetails()
   }
 
   useEffect(() => {
@@ -1349,8 +1355,8 @@ export default function App() {
       if (g.kind === 'bundle' || g.kind === 'bar') {
         const a = ARCHETYPES[g.b.archetype]
         return `<div class="tip"><b style="color:${a.color}">${esc(a.name)}</b> at ${esc(tree.labels[g.b.depth])}<br>
-          ${g.b.count.toLocaleString()} realities · ${pct(g.b.share)} of this map<br>
-          <span style="color:#7f8aa3">Click to see its most likely reality</span></div>`
+          ${g.b.count.toLocaleString()} ${g.b.count === 1 ? 'reality' : 'realities'} · ${pct(g.b.share)} of this map<br>
+          <span style="color:#7f8aa3">${view === 'strands' ? (g.id === strandId ? 'Click again to show the whole map' : 'Click to light up every reality that passes through here') : 'Click to see its most likely reality'}</span></div>`
       }
       const n = g.n
       const a = ARCHETYPES[n.archetype]
@@ -1800,7 +1806,9 @@ export default function App() {
                     : view === 'hourglass'
                       ? 'Drivers above, Now at the waist, futures below · near the axis = likely, rim = disruption · angle = theme · hover an ending to trace it, click a first move to pivot'
                       : view === 'strands'
-                ? 'Strand thickness = share of realities · white = the selected reality · click a strand to see its most likely reality'
+                ? strandId
+                  ? 'Lit: every reality that passes through the dot you clicked, where it came from and where it goes · click the dot again, or another, to change'
+                  : 'Strand thickness = share of realities · click a dot to light up every reality that passes through it'
                 : view === 'radial'
                   ? 'Now at the centre · each ring is a point in time · wedge width and brightness = probability · click any reality'
                   : view === 'galaxy'
