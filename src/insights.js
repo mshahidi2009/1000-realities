@@ -429,16 +429,52 @@ function story({ tree, data }) {
 function pressure({ data }) {
   if (!data) return null
   const c = data.cliff
+  const n = (data.n ?? 0).toLocaleString()
+  const where = (c) => (c.axis === 'x' ? `past about ${c.pressure.toFixed(1)} outside shocks` : `once stress peaks above about ${Math.round(c.peak)}`)
+  const drop = (c) => `the score drops from ${Math.round(c.top)} to ${Math.round(c.bottom)}`
+  const trace = 'Switch to the Mind map or Timeline lanes to trace what led there.'
+  // An isolated set, measured against the full map's cliff.
+  if (c?.inherited) {
+    const all = c.count && c.count >= 0.8 * data.n
+    if (all) {
+      return {
+        head: `All ${c.count === data.n ? n : `but ${(data.n - c.count).toLocaleString()} of these ${n}`} fell off the full map's cliff: ${where(c)}, ${drop(c)}.`,
+        lines: [`Their score averages ${Math.round(data.mean)} for you. The dashed red line is the cliff's edge on the full map.`, trace],
+      }
+    }
+    if (c.count) {
+      return {
+        head: `${c.count.toLocaleString()} of these ${n} fall off the full map's cliff: ${where(c)}, ${drop(c)}.`,
+        lines: [`The rest stay on the high ground or never get that far. The dashed red line is the cliff's edge on the full map.`, trace],
+        isolate: { ids: c.ids, label: 'fell off the cliff' },
+      }
+    }
+    return {
+      head: `None of these ${n} fall off the full map's cliff (${where(c)}).`,
+      lines: [
+        c.beyondCount
+          ? `${c.beyondCount.toLocaleString()} of them go past the edge and still end well: they take the pressure.`
+          : 'None of them get that far: they never face the pressure that tips the others.',
+        `Their score averages ${Math.round(data.mean)} for you. The dashed red line is the cliff's edge on the full map.`,
+      ],
+    }
+  }
+  if (data.tooFew) {
+    return {
+      head: `Too few realities here (${n}) to read the shape of the ground.`,
+      lines: [`Their score averages ${Math.round(data.mean)} for you. Show all, or isolate a larger set, to look for a cliff.`],
+    }
+  }
   if (!c) {
     return {
-      head: 'No cliff: your score eases down as pressure rises, with no sudden drop.',
+      head: data.isolated
+        ? `No cliff among these ${n}, and none on the full map: the score eases down as pressure rises.`
+        : 'No cliff: your score eases down as pressure rises, with no sudden drop.',
       lines: [`Across the map the score averages ${Math.round(data.mean)}. Higher ground is where the plan copes; lower ground is where it strains.`],
     }
   }
   return {
-    head: c.axis === 'x'
-      ? `A cliff: past about ${c.pressure.toFixed(1)} outside shocks, your score drops from ${Math.round(c.top)} to ${Math.round(c.bottom)}.`
-      : `A cliff: once stress peaks above about ${Math.round(c.peak)}, your score drops from ${Math.round(c.top)} to ${Math.round(c.bottom)}.`,
+    head: `${data.isolated ? `Among these ${n}, a cliff the full map smooths over: ` : 'A cliff: '}${where(c)}, ${drop(c)}.`,
     lines: [
       c.axis === 'x'
         ? `${c.count} realities (${pct(c.share)}) fall off it: the shocks from outside, not your own bets, are what tip them.`

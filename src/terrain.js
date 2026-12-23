@@ -6,6 +6,12 @@
 // conditions your plan copes with, and a cliff is where a little more pressure
 // drops the score sharply. The realities beyond a cliff's edge that end below the
 // "ends well" line are the ones that fall off it, and can be isolated.
+//
+// While a set of realities is isolated, it is drawn on the full map's axes. If the
+// full map has a cliff, the set keeps that cliff (dashed) and is measured against it,
+// so isolating never makes a cliff vanish. If the full map has none, the set may show
+// one of its own, but only past a stricter bar that rises as the set gets smaller,
+// since fewer realities make a bumpier ground.
 import * as THREE from 'three'
 import { ARCHETYPES, GOOD_SCORE, OUTSIDE, pathTo } from './engine.js'
 import { dim } from './views.js'
@@ -16,6 +22,9 @@ const H = 2.2 // height per score point
 const GX = 26
 const GZ = 18
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x))
+// Fewer realities than this can't show the shape of the ground.
+export const TERRAIN_MIN = 40
+const REF = 1024 // the count the smoothing was tuned on
 const yOf = (score) => (score - 50) * H
 
 // Score colour: red at the bottom, slate in the middle, gold at the top.
@@ -44,7 +53,9 @@ function pressureOf(tree, leaf) {
   return { pressure: p, peak }
 }
 
-export function buildTerrain({ tree, ids, focus, selected, phone }) {
+// terrainFull: the full map's terrain, passed while a set is isolated.
+export function buildTerrain({ tree, ids, focus, selected, phone, terrainFull }) {
+  const frame = terrainFull?.frame
   const vis = new Set(ids)
   const under = new Set()
   for (let cur = focus, stack = [focus]; stack.length; ) {
@@ -56,10 +67,11 @@ export function buildTerrain({ tree, ids, focus, selected, phone }) {
   const leaves = [...under].map((id) => tree.nodes[id]).filter((n) => !n.children.length)
   const pts = leaves.map((n) => ({ n, ...pressureOf(tree, n) }))
   // Each axis spans the range the realities actually cover, so the ground uses the whole space.
-  const maxP = Math.max(1, ...pts.map((q) => q.pressure))
-  const lo = Math.max(0, Math.min(...pts.map((q) => q.peak)) - 3)
+  const N = pts.length
+  const maxP = frame?.maxP ?? Math.max(1, ...pts.map((q) => q.pressure))
+  const lo = frame?.lo ?? Math.max(0, Math.min(...pts.map((q) => q.peak)) - 3)
   const hi = Math.min(100, Math.max(...pts.map((q) => q.peak)) + 3)
-  const span = Math.max(10, hi - lo)
+  const span = frame?.span ?? Math.max(10, hi - lo)
   const fx = (pr) => -W / 2 + (pr / maxP) * W
   const fz = (pk) => -D / 2 + ((clamp(pk, lo, lo + span) - lo) / span) * D
   const peakAt = (z) => lo + ((z + D / 2) / D) * span
@@ -80,7 +92,8 @@ export function buildTerrain({ tree, ids, focus, selected, phone }) {
       for (const q of pts) {
         const dx = (fx(q.pressure) - cx(i)) / bw
         const dz = (fz(q.peak) - cz(j)) / bd
-        const k = Math.exp(-0.5 * (dx * dx + dz * dz)) * (0.2 + q.n.p / tot)
+        // Confidence counts realities relative to REF, so a smaller isolated set keeps its shape.
+        const k = Math.exp(-0.5 * (dx * dx + dz * dz)) * ((terrainFull ? (0.2 * REF) / Math.max(1, N) : 0.2) + q.n.p / tot)
         w += k
         s += k * q.n.score
       }
@@ -108,43 +121,56 @@ export function buildTerrain({ tree, ids, focus, selected, phone }) {
       }
     }
   const worst = drops.reduce((m, x) => (!m || x.d > m.d ? x : m), null)
-  let cliff = null
-  if (worst && worst.d >= 10) {
-    const edge = drops.filter((x) => x.axis === worst.axis && x.d >= worst.d * 0.6)
-    // Where the edge sits in each row (across) or column (into the map).
-    const line = new Map()
-    for (const e of edge) {
-      const [k, at] = worst.axis === 'x' ? [e.j, e.i] : [e.i, e.j]
-      line.set(k, Math.min(line.get(k) ?? Infinity, at))
+  const cellOf = (q) => [Math.round(((fx(q.pressure) + W / 2) / W) * (GX - 1)), Math.round(((fz(q.peak) + D / 2) / D) * (GZ - 1))]
+  const avg = (qs) => qs.reduce((a, q) => a + q.n.p * q.n.score, 0) / (qs.reduce((a, q) => a + q.n.p, 0) || 1)
+  const falls = (q) => q.n.score < GOOD_SCORE || q.n.archetype === 'collapse'
+  // Everything about a cliff, given its axis and where its edge sits in each row or column.
+  const measure = (axis, line, at) => {
+    const beyond = (q) => {
+      const [gi, gj] = cellOf(q)
+      const [k, pos] = axis === 'x' ? [gj, gi] : [gi, gj]
+      const e = line.get(k) ?? line.get(k - 1) ?? line.get(k + 1)
+      return e != null && pos >= e + 1
     }
-    const fallen = pts.filter((q) => {
-      const gi = Math.round(((fx(q.pressure) + W / 2) / W) * (GX - 1))
-      const gj = Math.round(((fz(q.peak) + D / 2) / D) * (GZ - 1))
-      const [k, pos] = worst.axis === 'x' ? [gj, gi] : [gi, gj]
-      const at = line.get(k) ?? line.get(k - 1) ?? line.get(k + 1)
-      return at != null && pos >= at + 1 && (q.n.score < GOOD_SCORE || q.n.archetype === 'collapse')
-    })
-    if (fallen.length >= 3) {
+    const fallen = pts.filter((q) => beyond(q) && falls(q))
+    return {
+      axis, line: [...line.entries()], ids: fallen.map((q) => q.n.id), count: fallen.length,
+      share: fallen.reduce((a, q) => a + q.n.p, 0) / tot, beyondCount: pts.filter(beyond).length,
+      top: avg(pts.filter((q) => !beyond(q))), bottom: avg(pts.filter(beyond)),
+      pressure: ((at[0] + W / 2) / W) * maxP, peak: peakAt(at[1]),
+    }
+  }
+  const tooFew = N < TERRAIN_MIN
+  const inherited = terrainFull?.cliff ?? null
+  let cliff = null
+  if (inherited) {
+    // The full map's cliff, measured on the realities in view.
+    const c = measure(inherited.axis, new Map(inherited.line), [inherited.at[0], inherited.at[2]])
+    // The drop itself is the full map's: with only one side of the edge in view,
+    // the set alone can't say how high the ground was before it.
+    cliff = { ...inherited, ...c, top: inherited.top, bottom: inherited.bottom, inherited: true }
+  } else if (!tooFew && worst) {
+    // Isolated with no cliff on the full map: a stricter bar, rising as the set gets smaller.
+    const look = terrainFull ? 10 + 4 * (Math.sqrt(REF / Math.max(1, N)) - 1) : 10
+    if (worst.d >= look) {
+      const edge = drops.filter((x) => x.axis === worst.axis && x.d >= worst.d * 0.6)
+      // Where the edge sits in each row (across) or column (into the map).
+      const line = new Map()
+      for (const e of edge) {
+        const [k, at] = worst.axis === 'x' ? [e.j, e.i] : [e.i, e.j]
+        line.set(k, Math.min(line.get(k) ?? Infinity, at))
+      }
       const ex = edge.reduce((a, e) => a + cx(e.axis === 'x' ? e.i + 1 : e.i), 0) / edge.length
       const ez = edge.reduce((a, e) => a + cz(e.axis === 'z' ? e.j + 1 : e.j), 0) / edge.length
-      // Before and after the edge, read from the realities themselves rather than the smoothed ground.
-      const beyond = (q) => {
-        const gi = Math.round(((fx(q.pressure) + W / 2) / W) * (GX - 1))
-        const gj = Math.round(((fz(q.peak) + D / 2) / D) * (GZ - 1))
-        const [k, pos] = worst.axis === 'x' ? [gj, gi] : [gi, gj]
-        const at = line.get(k) ?? line.get(k - 1) ?? line.get(k + 1)
-        return at != null && pos >= at + 1
-      }
-      const avg = (qs) => qs.reduce((a, q) => a + q.n.p * q.n.score, 0) / (qs.reduce((a, q) => a + q.n.p, 0) || 1)
-      const top = avg(pts.filter((q) => !beyond(q)))
-      const bottom = avg(pts.filter(beyond))
-      const fw = fallen.reduce((a, q) => a + q.n.p, 0)
-      cliff = {
-        axis: worst.axis, ids: fallen.map((q) => q.n.id), count: fallen.length, share: fw / tot, top, bottom,
-        pressure: ((ex + W / 2) / W) * maxP, peak: peakAt(ez),
-        // The edge itself: one point per row (or column), where the drop starts.
-        edge: [...line.entries()].sort((a, b) => a[0] - b[0]).map(([k, at]) => (worst.axis === 'x' ? [cx(at + 1), cz(k), grid[k][at + 1].h] : [cx(k), cz(at + 1), grid[at + 1][k].h])),
-        at: [ex, yOf(top) + 18, ez],
+      const c = measure(worst.axis, line, [ex, ez])
+      const real = c.count >= 3 && (!terrainFull || (c.count >= Math.max(3, Math.round(0.01 * N)) && c.top - c.bottom >= 12))
+      if (real) {
+        cliff = {
+          ...c,
+          // The edge itself: one point per row (or column), where the drop starts.
+          edge: [...line.entries()].sort((a, b) => a[0] - b[0]).map(([k, at]) => (worst.axis === 'x' ? [cx(at + 1), cz(k), grid[k][at + 1].h] : [cx(k), cz(at + 1), grid[at + 1][k].h])),
+          at: [ex, yOf(c.top) + 18, ez],
+        }
       }
     }
   }
@@ -158,7 +184,7 @@ export function buildTerrain({ tree, ids, focus, selected, phone }) {
       color: sel ? '#ffffff' : dim(a.color, 0.35 + 0.65 * rel), val: sel ? 2.4 : 0.35 + 1.4 * rel, terrain: q,
     }
   })
-  if (cliff) nodes.push({ id: 'terrain:cliff', kind: 'cliff', x: cliff.at[0], y: cliff.at[1], z: cliff.at[2], color: '#ff4d5e', val: 2.5, cliff })
+  if (cliff && cliff.count) nodes.push({ id: 'terrain:cliff', kind: 'cliff', x: cliff.at[0], y: cliff.at[1], z: cliff.at[2], color: '#ff4d5e', val: 2.5, cliff })
   const axis = (id, label, x, y, z) => nodes.push({ id, kind: 'axis', label, x, y, z, color: '#05070d', val: 0.01 })
   if (phone) {
     // Short names kept inside the map's width, so they can be drawn big enough to read.
@@ -201,7 +227,13 @@ export function buildTerrain({ tree, ids, focus, selected, phone }) {
     g.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(frame), new THREE.LineBasicMaterial({ color: 0xffc53d, transparent: true, opacity: 0.35 })))
     if (cliff) {
       const edge = cliff.edge.map(([x, z, h]) => new THREE.Vector3(x, yOf(h) + 1.5, z))
-      g.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(edge), new THREE.LineBasicMaterial({ color: 0xff4d5e })))
+      // The full map's cliff, kept while a set is isolated, is dashed.
+      const mat = cliff.inherited
+        ? new THREE.LineDashedMaterial({ color: 0xff4d5e, transparent: true, opacity: 0.7, dashSize: 5, gapSize: 4 })
+        : new THREE.LineBasicMaterial({ color: 0xff4d5e })
+      const ln = new THREE.Line(new THREE.BufferGeometry().setFromPoints(edge), mat)
+      if (cliff.inherited) ln.computeLineDistances()
+      g.add(ln)
       for (const p of edge) {
         const m = new THREE.Mesh(new THREE.SphereGeometry(1.1, 6, 6), new THREE.MeshBasicMaterial({ color: 0xff4d5e }))
         m.position.copy(p)
@@ -213,5 +245,5 @@ export function buildTerrain({ tree, ids, focus, selected, phone }) {
     })
     return g
   }
-  return { nodes, links: [], decor, cliff, camera: { x: 0.15, y: 0.62, z: 1 }, pressureMax: maxP, mean }
+  return { nodes, links: [], decor, cliff, camera: { x: 0.15, y: 0.62, z: 1 }, pressureMax: maxP, mean, n: N, tooFew, isolated: Boolean(terrainFull), frame: { maxP, lo, span } }
 }

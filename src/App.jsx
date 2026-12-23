@@ -71,7 +71,7 @@ import {
 import { buildGalaxy, buildLanes, buildRadial, buildRiver } from './layouts.js'
 import { buildBraid, buildCoral, buildHourglass } from './shapes.js'
 import { buildFractal, buildHex, buildHoneycomb } from './patterns.js'
-import { buildStorylines } from './storylines.js'
+import { STORY_TEXT, buildStorylines } from './storylines.js'
 import { buildTerrain } from './terrain.js'
 import { QUESTIONS, VIEW_QUESTION, answer } from './insights.js'
 
@@ -334,6 +334,9 @@ export default function App() {
   const focus = nearest(tree, focusId)
   const selected = nearest(tree, selectedId)
 
+  // Views framed to fit the space the buttons and answer card leave clear, labels and all.
+  // The Mind map is a wide, flat diagram of labels, so it frames that way on a computer too.
+  const snugView = (phone && ['mindmap', 'terrain', 'fractal', 'possibilities', 'compare'].includes(view)) || view === 'mindmap'
   // Frame the whole map (see onEngineStop). Reassigned every render so it sees the current view.
   const fitRef = useRef(() => {})
   fitRef.current = () => {
@@ -344,7 +347,7 @@ export default function App() {
     // viewing angle fit first, then swing the camera round to that angle.
     const fg = fgRef.current
     // Strands carry their names to the right of the horizon, so leave room for them.
-    const snug = phone && ['mindmap', 'terrain', 'fractal', 'possibilities', 'compare'].includes(view)
+    const snug = snugView
     const pad = view === 'cone' ? 45 : view === 'strands' || view === 'mindmap' ? 150 : view === 'braid' ? 70 : 30
     const cam = treeData?.camera
     if (!fg) return
@@ -448,14 +451,19 @@ export default function App() {
     const kids = Object.fromEntries(f.children.slice(0, 8).map((c) => [c, run(tree.nodes[c], 80)]))
     return { here: run(f, 160), kids }
   }, [view, tree, focus, seed, milestones])
+  // While a set is isolated, Terrain draws it on the full map's ground and keeps the full map's cliff.
+  const terrainFull = useMemo(
+    () => (view === 'terrain' && live ? buildTerrain({ tree: fullTree, ids: Object.keys(fullTree.nodes), focus: fullTree.rootId, selected: null, phone }) : null),
+    [view, live, fullTree, phone]
+  )
   const treeData = useMemo(() => {
     if (view === 'web') return null
     const data = LAYOUTS[view]
-      ? LAYOUTS[view]({ tree, ids: visibleIds, focus, selected, zMode, traj, metric, milestones, drivers, mmFocus, sens, phone })
+      ? LAYOUTS[view]({ tree, ids: visibleIds, focus, selected, zMode, traj, metric, milestones, drivers, mmFocus, sens, phone, terrainFull })
       : buildTreeView({ tree, ids: visibleIds, focus, selected, zMode, mode: view })
     if (COLLIDE_VIEWS.includes(view)) separate(data.nodes)
     return data
-  }, [tree, visibleIds, focus, selected, zMode, view, traj, metric, milestones, drivers, mmFocus, sens, phone])
+  }, [tree, visibleIds, focus, selected, zMode, view, traj, metric, milestones, drivers, mmFocus, sens, phone, terrainFull])
 
   // Mind map links, read out in plain words.
   const mmLinkLabel = useCallback(
@@ -575,7 +583,11 @@ export default function App() {
     // nodes and keeping the angle you were looking from. A view change or a drill-in
     // does its own fit.
     const box = boxOf(graphData.nodes)
-    if (!fitOnStop.current && lastBox.current && boxChanged(lastBox.current, box)) frameBox(box, ANIM_MS + 300)
+    if (!fitOnStop.current && lastBox.current && boxChanged(lastBox.current, box)) {
+      // Views with their own snug framing reframe the same way, so a slider never loosens it.
+      if (snugView) fitRef.current()
+      else frameBox(box, ANIM_MS + 300)
+    }
     lastBox.current = box
     if (!moving.length) return
     let raf
@@ -889,7 +901,9 @@ export default function App() {
       }
       if (g.kind === 'story') {
         const lines = g.end ? [...g.text, g.end] : g.text
-        const sp = sprite(lines.join('\n'), 4, g.end || g.isEnd ? underGlow(g.color) : g.lit ? '#ffffff' : '#c9d0de', 'rgba(6,9,18,0.86)')
+        // On a phone the outline sets its own size; on a computer the family tree uses STORY_TEXT.
+        const th = g.side ? 4 : STORY_TEXT
+        const sp = sprite(lines.join('\n'), th, g.end || g.isEnd ? underGlow(g.color) : g.lit ? '#ffffff' : '#c9d0de', 'rgba(6,9,18,0.86)')
         sp.padding = g.side ? 2 : 3
         sp.borderRadius = 4
         sp.borderWidth = 0.4
@@ -901,9 +915,9 @@ export default function App() {
           sp.position.x = sp.scale.x / 2 + 5
           return sp
         }
-        const wide = Math.max(...lines.map((l) => l.length)) * 4 * 0.56
+        const wide = Math.max(...lines.map((l) => l.length)) * th * 0.56
         sp.position.x = !g.seg.parent ? -14 : g.end ? wide / 2 + 6 : 0
-        sp.position.y = !g.seg.parent || g.end ? 0 : 4 + lines.length * 2.6
+        sp.position.y = !g.seg.parent || g.end ? 0 : th * 0.7 + lines.length * th * 0.65
         return sp
       }
       if (g.kind === 'cliff') {

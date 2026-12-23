@@ -191,20 +191,45 @@ function outline({ tree, st, focus, selected }) {
   return { nodes, links, decor: null, story: st, camera: { x: 0, y: 0, z: 1 }, box }
 }
 
+// Label text height on a computer screen, in map units. Spacing below is measured
+// in it, so the labels can grow without running into each other.
+export const STORY_TEXT = 6
+const CHAR_W = 0.6 // a character's width, as a share of the text height (with room to spare)
+// Labels wrap at these lengths, so the columns can sit close and the whole tree fits
+// a screen without shrinking: forks sit between columns, endings have the right edge.
+const FORK_WRAP = 24
+const END_WRAP = 34
+
+function wrap(lines, n) {
+  const out = []
+  for (const line of lines) {
+    let cur = ''
+    for (const word of line.split(' ')) {
+      if (cur && (cur + ' ' + word).length > n) {
+        out.push(cur)
+        cur = '  ' + word
+      } else cur = cur ? `${cur} ${word}` : word
+    }
+    if (cur) out.push(cur)
+  }
+  return out
+}
+
 export function buildStorylines({ tree, ids, focus, selected, phone }) {
   const st = storylines(tree, ids, focus)
   if (phone) return outline({ tree, st, focus, selected })
+  const T = STORY_TEXT
   const nodes = []
   const links = []
-  const X = 130
+  const X = 16 * T
   // Leaves stack downward, each as tall as its text; a fork sits level with the middle of its branches.
   let row = 0
-  const tall = (s) => 12 + 5.4 * (Math.min(4, s.beats.length) + (s.children.length ? 1 : 2))
+  const tall = (s) => T * (1.4 + 1.15 * (wrap(beatLines(tree, s.beats), END_WRAP).length + 2))
   const place = (s, depth) => {
     s.depth = depth
     if (!s.children.length) {
       s.y = -(row + tall(s) / 2)
-      row += tall(s) + 6
+      row += tall(s) + T * 0.6
     } else {
       s.children.sort((a, b) => b.p - a.p).forEach((c) => place(c, depth + 1))
       s.y = s.children.reduce((a, c) => a + c.y, 0) / s.children.length
@@ -222,7 +247,7 @@ export function buildStorylines({ tree, ids, focus, selected, phone }) {
     nodes.push({
       id: s.id, kind: 'story', seg: s, x: (isEnd ? last : s.depth) * X, y: s.y - mid, z: 0,
       color, val: 1.2 + 6 * s.p,
-      text: s.parent ? [`${Math.round(s.p * 100)}% of futures`, ...lines] : lines,
+      text: s.parent ? [`${Math.round(s.p * 100)}% of futures`, ...wrap(lines, isEnd ? END_WRAP : FORK_WRAP)] : lines,
       end: isEnd ? `${ARCHETYPES[s.top].name} ${Math.round(s.mix[s.top] * 100)}% · for you ${Math.round(s.score)}` : null,
       pick: pick(s),
       lit: s.leaves.includes(selected),
@@ -235,6 +260,23 @@ export function buildStorylines({ tree, ids, focus, selected, phone }) {
       })
     }
   }
+  // The box the camera frames: the dots plus the labels, which hang to the right of the
+  // endings, above the forks and to the left of Now.
+  const widthOf = (n) => Math.max(...[...n.text, n.end ?? ''].map((t) => t.length)) * T * CHAR_W
+  let x0 = 0, x1 = 0, y0 = 0, y1 = 0
+  for (const n of nodes) {
+    const lines = n.text.length + (n.end ? 1 : 0)
+    const w = widthOf(n)
+    const h = lines * T * 1.15
+    const isEnd = Boolean(n.end)
+    const root = !n.seg.parent
+    const cx = root ? n.x - 14 : isEnd ? n.x + w / 2 + 6 : n.x
+    const cy = root || isEnd ? n.y : n.y + T * 0.7 + lines * T * 0.65
+    x0 = Math.min(x0, cx - w / 2); x1 = Math.max(x1, cx + w / 2)
+    y0 = Math.min(y0, cy - h / 2); y1 = Math.max(y1, cy + h / 2)
+  }
+  // A little margin all round, for the labels' padding and borders.
+  const m = T * 1.5
   // Read head-on: a flat diagram, like a family tree.
-  return { nodes, links, decor: null, story: st, camera: { x: 0, y: 0, z: 1 } }
+  return { nodes, links, decor: null, story: st, camera: { x: 0, y: 0, z: 1 }, box: { x: [x0 - m, x1 + m], y: [y0 - m, y1 + m], z: [0, 0] } }
 }
