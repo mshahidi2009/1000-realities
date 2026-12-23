@@ -1,0 +1,43 @@
+// The parking lot: realities and sets you starred to come back to, and the plans
+// you design for them. A reality's id only means something for the settings that
+// grew it, so every saved item keeps a snapshot of those settings, plus a summary
+// that still reads well if the settings have since changed.
+
+const KEY = '1000-realities:saved:v1'
+
+export function loadSavedItems() {
+  try {
+    const list = JSON.parse(localStorage.getItem(KEY))
+    return Array.isArray(list) ? list : []
+  } catch {
+    return []
+  }
+}
+
+export function storeSavedItems(list) {
+  try {
+    localStorage.setItem(KEY, JSON.stringify(list))
+  } catch {
+    /* storage unavailable: the list lasts until the page closes */
+  }
+}
+
+// The settings that grow exactly this map.
+export const settingsOf = ({ vars, forks, seed, horizon, scenario }) => ({ vars, forks, seed, horizon, scenario })
+export const settingsKey = (s) => JSON.stringify([s.vars, s.forks, s.seed, s.horizon, s.scenario])
+
+const newId = () => `s${Date.now().toString(36)}${Math.floor(Math.random() * 1e4).toString(36)}`
+
+// goal: { kind: 'reality', id } | { kind: 'ending', ending } | { kind: 'set', ids, label }
+export function makeItem({ goal, settings, title, summary }) {
+  return { id: newId(), goal, settings, key: settingsKey(settings), title, summary, note: '', plan: null, created: Date.now(), updated: Date.now() }
+}
+
+export const sameGoal = (a, b) =>
+  a.kind === b.kind && (a.kind === 'reality' ? a.id === b.id : a.kind === 'ending' ? a.ending === b.ending : a.label === b.label && a.ids.length === b.ids.length && a.ids.every((x, i) => x === b.ids[i]))
+
+export const findItem = (list, goal, key) => list.find((it) => it.key === key && sameGoal(it.goal, goal))
+
+// A plan, as the person writes it: an action for each step of the path, checkpoints,
+// how they'll handle each risk, lever changes to test, and free notes.
+export const emptyPlan = () => ({ steps: {}, checkpoints: [], risks: {}, levers: {}, notes: '' })

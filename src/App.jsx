@@ -74,6 +74,10 @@ import { buildFractal, buildHex, buildHoneycomb } from './patterns.js'
 import { STORY_TEXT, buildStorylines } from './storylines.js'
 import { buildTerrain } from './terrain.js'
 import { QUESTIONS, VIEW_QUESTION, answer } from './insights.js'
+import { resolveGoal } from './plan.js'
+import { emptyPlan, findItem, loadSavedItems, makeItem, settingsKey, settingsOf, storeSavedItems } from './saved.js'
+import SavedPanel from './SavedPanel.jsx'
+import PlanCanvas from './PlanCanvas.jsx'
 
 const STORAGE_KEY = '1000-realities:v1'
 const LAYOUT_KEY = '1000-realities:layout:v1'
@@ -321,6 +325,141 @@ export default function App() {
     setIsolate(null)
     fitOnStop.current = true
   }
+
+  // ---------- saved realities and plans ----------
+  // Everything saved keeps the settings that grew it, so it can be found again exactly.
+  const [savedItems, setSavedItems] = useState(loadSavedItems)
+  useEffect(() => storeSavedItems(savedItems), [savedItems])
+  const [showSaved, setShowSaved] = useState(false)
+  const settings = useMemo(() => settingsOf({ vars: committed.vars, forks: committed.forks, seed, horizon: committed.horizon, scenario }), [committed, seed, scenario])
+  const currentKey = useMemo(() => settingsKey(settings), [settings])
+  // The engine levers for a set of slider values, as the map grows them (optionally for one direction).
+  const levFor = useCallback(
+    (vals, direction) => {
+      const base = { ...toLevers(words, valuesFor(words, vals)), __adv: adversityLevers(scenario.adversity), __w: weights }
+      if (direction == null) return base
+      const d = (scenario.directions ?? []).filter((x) => x.label.trim())[direction]
+      return d ? directionLevers(base, d.traits) : base
+    },
+    [words, scenario.adversity, scenario.directions, weights]
+  )
+  const goalTitle = (goal) => {
+    const g = resolveGoal(fullTree, goal)
+    if (!g) return 'Saved'
+    if (goal.kind === 'reality') {
+      const n = fullTree.nodes[goal.id]
+      return n.children.length ? `${fullTree.labels[n.depth]}: ${n.event?.label ?? 'Now'}` : `${ARCHETYPES[n.archetype].name}: ${n.event.label}`
+    }
+    return g.title
+  }
+  const summarize = (goal) => {
+    const g = resolveGoal(fullTree, goal)
+    if (!g) return { ending: 'stall', count: 0, share: 0 }
+    const n = goal.kind === 'reality' ? fullTree.nodes[goal.id] : null
+    return {
+      ending: g.ending,
+      count: g.targets.length,
+      share: n ? n.pathP : g.targets.reduce((a, x) => a + x.p, 0),
+      score: n ? n.score : null,
+      path: n ? pathTo(fullTree, n.id).slice(1).map((id) => fullTree.nodes[id].event.label) : [],
+    }
+  }
+  const savedFor = (goal) => findItem(savedItems, goal, currentKey)
+  const hasPlan = (it) => it?.plan && (Object.values(it.plan.steps).some((x) => x.action || x.by) || it.plan.checkpoints.length || Object.values(it.plan.risks).some(Boolean) || it.plan.notes || Object.keys(it.plan.levers).length)
+  const saveGoal = (goal, plan = null) => {
+    const it = { ...makeItem({ goal, settings, title: goalTitle(goal), summary: summarize(goal) }), plan }
+    setSavedItems((list) => [it, ...list])
+    return it.id
+  }
+  // A star toggles; something with a plan written in it is only removed from Saved itself.
+  const toggleSave = (goal) => {
+    const it = savedFor(goal)
+    if (!it) return saveGoal(goal)
+    if (hasPlan(it)) return setShowSaved(true)
+    setSavedItems((list) => list.filter((x) => x.id !== it.id))
+  }
+  const updateItem = (id, patch) => setSavedItems((list) => list.map((x) => (x.id === id ? { ...x, ...patch, updated: Date.now() } : x)))
+  const removeItem = (id) => setSavedItems((list) => list.filter((x) => x.id !== id))
+
+  // Put the map back to the settings something was saved with. Keeps the settings you had, to go back to.
+  const [pending, setPending] = useState(null)
+  const restoreSettings = (s) => {
+    if (settingsKey(s) === currentKey) return null
+    const prev = settings
+    setVars(s.vars)
+    setForks(s.forks)
+    setSeed(s.seed)
+    setHorizon(s.horizon)
+    setScenario(s.scenario)
+    setCommitted({ vars: s.vars, forks: s.forks, horizon: s.horizon })
+    setIsolate(null)
+    return prev
+  }
+  // Once the map has regrown from those settings, show the goal on it.
+  const showGoal = (goal) => {
+    if (goal.kind === 'reality') {
+      if (!fullRef.current.nodes[goal.id]) return
+      setIsolate(null)
+      setFocusId('r')
+      setSelectedId(goal.id)
+      openDetails()
+    } else {
+      // Replaces whatever is isolated now, rather than narrowing it.
+      const g = resolveGoal(fullRef.current, goal)
+      if (!g) return
+      setIsolate({ base: fullRef.current, ids: g.targets.map((n) => n.id), labels: [goal.kind === 'ending' ? `ends ${ARCHETYPES[goal.ending].name}` : goal.label] })
+      setFocusId('r')
+      fitOnStop.current = true
+    }
+  }
+  useEffect(() => {
+    if (pending && pending.key === currentKey) {
+      setPending(null)
+      pending.run()
+    }
+  })
+  const openOnMap = (it) => {
+    setShowSaved(false)
+    restoreSettings(it.settings)
+    setPending({ key: it.key, run: () => showGoal(it.goal) })
+  }
+
+  // The plan canvas: open over the map, for one goal under one set of settings.
+  const [canvas, setCanvas] = useState(null)
+  const canvasRef = useRef(null)
+  canvasRef.current = canvas
+  const openPlan = (goal, item = null) => {
+    setShowSaved(false)
+    const prev = item ? restoreSettings(item.settings) : null
+    const key = item?.key ?? currentKey
+    setCanvas({ goal, origin: goal, key, itemId: item?.id ?? findItem(savedItems, goal, key)?.id ?? null, prev, draft: null })
+  }
+  const canvasItem = canvas ? savedItems.find((x) => x.id === canvas.itemId) : null
+  const canvasPlan = canvasItem?.plan ?? canvas?.draft ?? emptyPlan()
+  const editPlan = (fn) => {
+    const cur = canvasRef.current
+    if (!cur) return
+    if (cur.itemId) {
+      setSavedItems((list) => list.map((x) => (x.id === cur.itemId ? { ...x, plan: fn(x.plan ?? emptyPlan()), updated: Date.now() } : x)))
+      return
+    }
+    // The first thing written saves it.
+    const id = saveGoal(cur.goal, fn(cur.draft ?? emptyPlan()))
+    const next = { ...cur, itemId: id, draft: null }
+    canvasRef.current = next
+    setCanvas(next)
+  }
+  const canvasGoalOptions = canvas
+    ? (() => {
+        const o = canvas.origin
+        if (o.kind !== 'reality' || !fullTree.nodes[o.id] || fullTree.nodes[o.id].children.length) return []
+        const end = { kind: 'ending', ending: fullTree.nodes[o.id].archetype }
+        return [
+          { label: 'This reality', goal: o, on: canvas.goal.kind === 'reality' },
+          { label: `Any ${ARCHETYPES[end.ending].name} ending`, goal: end, on: canvas.goal.kind === 'ending' },
+        ]
+      })()
+    : []
 
   // The variables as root drivers for the hourglass, in their section colours.
   const drivers = useMemo(() => {
@@ -813,6 +952,7 @@ export default function App() {
   useEffect(() => {
     const onKey = (e) => {
       if (e.target.closest('input, textarea, select')) return
+      if (canvasRef.current) return
       if (e.key === 'Escape') goUp()
       if (e.key === 'Enter' && selected !== focus && tree.nodes[selected]?.children.length) drillTo(selected)
     }
@@ -1341,6 +1481,9 @@ export default function App() {
               </button>
             </>
           )}
+          <button className={showSaved ? 'chip star on' : 'chip star'} onClick={() => setShowSaved((o) => !o)} aria-expanded={showSaved} title="Realities and sets you saved, and your plans">
+            ★ Saved{savedItems.length ? ` · ${savedItems.length}` : ''}
+          </button>
           <nav className="trail" aria-label="Where you are in the tree">
             {pathTo(tree, focus).map((id, i) => (
               <span key={id}>
@@ -1518,6 +1661,15 @@ export default function App() {
             <span>
               Isolated: <b>{tree.leaves.toLocaleString()}</b> of {fullTree.leaves.toLocaleString()} realities · {live.labels.join(' › ')}
             </span>
+            {(() => {
+              const goal = { kind: 'set', ids: live.ids, label: live.labels.join(' › ') }
+              const on = Boolean(savedFor(goal))
+              return (
+                <button className={on ? 'chip star on' : 'chip star'} onClick={() => toggleSave(goal)} title={on ? 'Saved' : 'Save these realities to come back to'}>
+                  {on ? '★ Saved' : '☆ Save'}
+                </button>
+              )
+            })()}
             <button className="chip" onClick={showAll}>
               Show all
             </button>
@@ -1537,9 +1689,20 @@ export default function App() {
                 ))}
                 {focus !== tree.rootId && <p className="answer-scope">Within the branch you're in. Press Esc or tap Now to see the whole map.</p>}
                 {card.isolate && (
-                  <button className="chip answer-go isolate" onClick={() => isolateSet(card.isolate.ids, card.isolate.label)}>
-                    {card.isolate.button ?? `Isolate these ${card.isolate.ids.length.toLocaleString()}`} →
-                  </button>
+                  <span className="answer-row">
+                    <button className="chip answer-go isolate" onClick={() => isolateSet(card.isolate.ids, card.isolate.label)}>
+                      {card.isolate.button ?? `Isolate these ${card.isolate.ids.length.toLocaleString()}`} →
+                    </button>
+                    {(() => {
+                      const goal = { kind: 'set', ids: card.isolate.ids, label: card.isolate.label }
+                      const on = Boolean(savedFor(goal))
+                      return (
+                        <button className={on ? 'chip star on' : 'chip star'} onClick={() => toggleSave(goal)} title="Save these realities to come back to">
+                          {on ? '★ Saved' : '☆ Save'}
+                        </button>
+                      )
+                    })()}
+                  </span>
                 )}
                 {card.target && tree.nodes[card.target.id] && (
                   <button
@@ -1649,6 +1812,10 @@ export default function App() {
           openVars()
         }}
         onRemoveFork={removeFork}
+        phone={phone}
+        savedGoal={(goal) => Boolean(savedFor(goal))}
+        onSave={toggleSave}
+        onPlan={(goal) => openPlan(goal)}
       />
       ) : (
         <div />
@@ -1673,6 +1840,72 @@ export default function App() {
             onReset={() => setRightW(RIGHT.def)}
           />
         )}
+      {showSaved && (
+        <SavedPanel
+          items={savedItems}
+          currentKey={currentKey}
+          phone={phone}
+          onOpen={openOnMap}
+          onPlan={(it) => openPlan(it.goal, it)}
+          onRemove={removeItem}
+          onUpdate={updateItem}
+          onClose={() => setShowSaved(false)}
+        />
+      )}
+      {canvas &&
+        (phone ? (
+          <div className="plan-canvas">
+            <header className="plan-top">
+              <button className="chip" onClick={() => setCanvas(null)}>← Back to the map</button>
+            </header>
+            <p className="plan-missing">Plans need a wider screen. Open this on a computer; it's waiting in Saved.</p>
+          </div>
+        ) : canvas.key !== currentKey ? (
+          <div className="plan-canvas">
+            <p className="plan-missing">Growing the map this was saved with…</p>
+          </div>
+        ) : (
+          <PlanCanvas
+            tree={fullTree}
+            seed={seed}
+            goal={canvas.goal}
+            goalOptions={canvasGoalOptions}
+            onGoal={(goal) => setCanvas((c) => ({ ...c, goal, itemId: findItem(savedItems, goal, c.key)?.id ?? null, draft: null }))}
+            plan={canvasPlan}
+            onPlan={editPlan}
+            saved={Boolean(canvasItem)}
+            onToggleSave={() => {
+              if (canvasItem) {
+                if (!hasPlan(canvasItem)) {
+                  removeItem(canvasItem.id)
+                  setCanvas((c) => ({ ...c, itemId: null }))
+                }
+              } else {
+                const id = saveGoal(canvas.goal, canvas.draft)
+                setCanvas((c) => ({ ...c, itemId: id }))
+              }
+            }}
+            words={words}
+            values={valuesFor(words, committed.vars)}
+            levFor={levFor}
+            metric={words.metric}
+            onClose={() => setCanvas(null)}
+            onShowOnMap={(goal) => {
+              setCanvas(null)
+              showGoal(goal)
+            }}
+            notice={canvas.prev ? 'The map was put back to the settings you saved this with.' : null}
+            onUndoNotice={
+              canvas.prev
+                ? () => {
+                    const prev = canvas.prev
+                    setCanvas(null)
+                    restoreSettings(prev)
+                  }
+                : null
+            }
+          />
+        ))}
     </div>
   )
 }
@@ -2297,7 +2530,7 @@ function Splitter({ side, at, width, limits, onResize, onReset }) {
   )
 }
 
-function RealityPanel({ sameTraits, metric, tree, seed, nodeId, focusId, onSelect, onDrill, onUp, onFork, onEditFork, onRemoveFork, onHide }) {
+function RealityPanel({ sameTraits, metric, tree, seed, nodeId, focusId, onSelect, onDrill, onUp, onFork, onEditFork, onRemoveFork, onHide, phone, savedGoal, onSave, onPlan }) {
   const n = tree.nodes[nodeId]
   const a = ARCHETYPES[n.archetype]
   const story = pathTo(tree, nodeId).slice(1).map((id) => tree.nodes[id])
@@ -2347,6 +2580,24 @@ function RealityPanel({ sameTraits, metric, tree, seed, nodeId, focusId, onSelec
           ⚠ Running hot: stress {n.state.stress.toFixed(0)}, energy {n.state.energy.toFixed(0)}. Close to burnout, even though it shows as {ARCHETYPES[n.archetype].name}.
         </p>
       )}
+
+      {n.depth > 0 && (() => {
+        // A reality is saved as itself; a branch, as the realities that grow from it.
+        const goal = isLeaf ? { kind: 'reality', id: nodeId } : { kind: 'set', ids: subtreeIds(tree, nodeId).filter((id) => !tree.nodes[id].children.length), label: `branch: ${tree.labels[n.depth]}, ${n.event.label}` }
+        const on = savedGoal(goal)
+        return (
+          <div className="keep">
+            <button className={on ? 'chip star on' : 'chip star'} onClick={() => onSave(goal)} title={on ? 'In Saved' : 'Save to come back to'}>
+              {on ? '★ Saved' : isLeaf ? '☆ Save this reality' : '☆ Save this branch'}
+            </button>
+            {!phone && (
+              <button className="chip go" onClick={() => onPlan(goal)}>
+                {isLeaf ? 'Plan a path here' : 'Plan a path through here'} →
+              </button>
+            )}
+          </div>
+        )
+      })()}
 
       <div className="actions">
         {nodeId !== focusId && !isLeaf && (
