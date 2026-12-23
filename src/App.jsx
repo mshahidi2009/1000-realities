@@ -251,7 +251,7 @@ export default function App() {
   }, [vars, forks, horizon])
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ vars, forks, seed, zMode, horizon, view, question, scenario }))
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ vars, forks, seed, zMode, horizon, view, question, scenario })) } catch { /* storage unavailable */ }
   }, [vars, forks, seed, zMode, horizon, view, question, scenario])
 
   useEffect(() => {
@@ -261,7 +261,7 @@ export default function App() {
   useEffect(() => {
     // Opening and closing sheets on a phone shouldn't change the desktop layout.
     if (phone) return
-    localStorage.setItem(LAYOUT_KEY, JSON.stringify({ leftW, rightW, showLeft: showVars, showRight: showDetails }))
+    try { localStorage.setItem(LAYOUT_KEY, JSON.stringify({ leftW, rightW, showLeft: showVars, showRight: showDetails })) } catch { /* storage unavailable */ }
   }, [leftW, rightW, showVars, showDetails, phone])
 
   // A phone has room for one sheet at a time.
