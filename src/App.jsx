@@ -312,12 +312,18 @@ export default function App() {
   const [isolate, setIsolate] = useState(null)
   const live = isolate && isolate.base === fullTree ? isolate : null
   const tree = useMemo(() => (live ? pruneTree(fullTree, live.ids) : fullTree), [fullTree, live])
+  const focusRef = useRef('r')
   const fullRef = useRef(fullTree)
   fullRef.current = fullTree
   const isolateSet = (ids, label) => {
     if (!ids?.length) return
     const base = fullRef.current
-    setIsolate((cur) => ({ base, ids, labels: [...(cur && cur.base === base ? cur.labels : []), label] }))
+    // Each step keeps the one before it (and where you were in the tree), so Back can undo it.
+    const from = focusRef.current
+    setIsolate((cur) => {
+      const prev = cur && cur.base === base ? cur : null
+      return { base, ids, labels: [...(prev ? prev.labels : []), label], prev, prevFocus: from }
+    })
     setFocusId('r')
     fitOnStop.current = true
   }
@@ -471,6 +477,7 @@ export default function App() {
   }, [words, committed])
 
   const focus = nearest(tree, focusId)
+  focusRef.current = focus
   const selected = nearest(tree, selectedId)
 
   // Views framed to fit the space the buttons and answer card leave clear, labels and all.
@@ -894,6 +901,19 @@ export default function App() {
     if (parent) drillTo(parent)
   }, [tree, focus, drillTo])
 
+  // Back: undo the last step, whether that was isolating a set or drilling into a branch.
+  const focusParent = tree.nodes[focus]?.parent
+  const backTo = live ? (live.prev ? live.prev.labels[live.prev.labels.length - 1] : 'all realities') : focusParent ? tree.labels[tree.nodes[focusParent].depth] : null
+  const goBack = () => {
+    if (live) {
+      setIsolate(live.prev ?? null)
+      setFocusId(live.prevFocus && fullTree.nodes[live.prevFocus] ? live.prevFocus : 'r')
+      fitOnStop.current = true
+    } else goUp()
+  }
+  const goBackRef = useRef(goBack)
+  goBackRef.current = goBack
+
   const pickNode = useCallback(
     (g) => {
       if (view === 'web') {
@@ -953,7 +973,7 @@ export default function App() {
     const onKey = (e) => {
       if (e.target.closest('input, textarea, select')) return
       if (canvasRef.current) return
-      if (e.key === 'Escape') goUp()
+      if (e.key === 'Escape') goBackRef.current()
       if (e.key === 'Enter' && selected !== focus && tree.nodes[selected]?.children.length) drillTo(selected)
     }
     window.addEventListener('keydown', onKey)
@@ -1481,6 +1501,11 @@ export default function App() {
               </button>
             </>
           )}
+          {backTo && (
+            <button className="chip back" onClick={goBack} title={`Back to ${backTo} (Esc)`}>
+              ← Back
+            </button>
+          )}
           <button className={showSaved ? 'chip star on' : 'chip star'} onClick={() => setShowSaved((o) => !o)} aria-expanded={showSaved} title="Realities and sets you saved, and your plans">
             ★ Saved{savedItems.length ? ` · ${savedItems.length}` : ''}
           </button>
@@ -1687,7 +1712,7 @@ export default function App() {
                 {card.lines.map((l) => (
                   <p key={l} className="answer-line">{l}</p>
                 ))}
-                {focus !== tree.rootId && <p className="answer-scope">Within the branch you're in. Press Esc or tap Now to see the whole map.</p>}
+                {focus !== tree.rootId && <p className="answer-scope">Within the branch you're in. Press Back or Esc to go back up.</p>}
                 {card.isolate && (
                   <span className="answer-row">
                     <button className="chip answer-go isolate" onClick={() => isolateSet(card.isolate.ids, card.isolate.label)}>
