@@ -32,6 +32,7 @@ import {
   CRITERIA,
   GOOD_SCORE,
 } from './engine.js'
+import { readStory, cleanReading, storyKey, STORY_MAX } from './reader.js'
 import {
   DIRECTION_TRAITS,
   DIR_COLORS,
@@ -781,9 +782,12 @@ export default function App() {
   // On "Pick for me", gaining or losing a second direction switches between Compare and Possibilities.
   const canCompare = tree.directions.length >= 2
   const routed = useRef(canCompare)
+  // A layout the user just chose (directly or from what the reader found) wins over the router.
+  const pickedAt = useRef(-1e9)
   useEffect(() => {
     if (routed.current === canCompare) return
     routed.current = canCompare
+    if (performance.now() - pickedAt.current < 3000) return
     if (question === 'auto') setView(routeView('auto', tree))
   }, [canCompare, question, tree])
   const askQuestion = (q) => {
@@ -1413,6 +1417,7 @@ export default function App() {
           weights={weights}
           view={view}
           onView={(v) => {
+            pickedAt.current = performance.now()
             setView(v)
             if (phone) setShowVars(false)
           }}
@@ -1946,6 +1951,159 @@ export default function App() {
 
 // ---------- left: the variables ----------
 
+const READINGS_KEY = '1000-realities:readings:v1'
+function loadReading(key) {
+  try {
+    return JSON.parse(localStorage.getItem(READINGS_KEY))?.[key] ?? null
+  } catch {
+    return null
+  }
+}
+function storeReading(key, reading) {
+  try {
+    const all = JSON.parse(localStorage.getItem(READINGS_KEY)) ?? {}
+    all[key] = reading
+    const keys = Object.keys(all)
+    for (const k of keys.slice(0, Math.max(0, keys.length - 30))) delete all[k]
+    localStorage.setItem(READINGS_KEY, JSON.stringify(all))
+  } catch {
+    /* private mode: just don't keep it */
+  }
+}
+
+const READ_FAIL = {
+  not_configured: "Reading with Claude isn't switched on yet, so this is what the free reader found.",
+  daily_limit: "You've used today's readings with Claude. The free reader still works.",
+  busy: 'Claude is busy right now. Try again in a minute; the free reader still works.',
+}
+
+// The description box, what the free reader (or Claude) found in it, and
+// buttons to use each finding.
+function StoryReader({ scenario, onScenario, horizon, onHorizon, onMilestones, view, onView }) {
+  const story = scenario.story ?? ''
+  const key = storyKey(story)
+  const free = useMemo(() => readStory(story), [story])
+  const [claude, setClaude] = useState(null) // { key, reading }
+  const [status, setStatus] = useState({ state: 'idle', note: '' })
+  const raw = claude?.key === key ? claude.reading : loadReading(key)
+  const read = useMemo(() => (raw ? cleanReading(raw) : null), [raw])
+  const f = read ?? free
+  const by = read ? 'Claude' : 'the free reader'
+
+  const has = (list, label) => (list ?? []).some((x) => x.label?.trim().toLowerCase() === label.toLowerCase())
+  const dirs = f.directions.filter((d) => !has(scenario.directions, d))
+  const mils = f.milestones.filter((m) => !has(scenario.milestones, m.label))
+  const advs = f.adversity.filter((a) => !has(scenario.adversity, a.label))
+  const typeOk = f.type && SCENARIO_TYPES.some((t) => t.id === f.type) && f.type !== scenario.type ? SCENARIO_TYPES.find((t) => t.id === f.type) : null
+  const hz = f.horizon && Math.abs(f.horizon - horizon) > 0.01 ? f.horizon : null
+  const lay = f.layout && f.layout.view !== view ? f.layout : null
+  const any = dirs.length || mils.length || advs.length || typeOk || hz || lay
+
+  const addDir = (labels) =>
+    onScenario((sc) => ({ ...sc, directions: [...(sc.directions ?? []), ...labels.map((l) => newDirection(l))].slice(0, MAX_DIRECTIONS) }))
+  const addAdv = (list) =>
+    onScenario((sc) => ({ ...sc, adversity: [...(sc.adversity ?? []), ...list.map((a) => ({ ...newAdversity(a.label), kind: a.kind, months: ADVERSITY_MONTHS.reduce((b, m) => (Math.abs(m - a.months) < Math.abs(b - a.months) ? m : b)) }))].slice(0, MAX_ADVERSITY) }))
+  const addMil = (list, base = horizon) => {
+    const far = Math.max(...list.map((m) => m.at))
+    if (far > base) onHorizon(clampHorizon(far < 1 ? 1 : Math.ceil(far * 1.25)))
+    onMilestones((ms) => [...ms, ...list.map((m, i) => ({ id: `m-${Date.now().toString(36)}${i}`, label: m.label, kind: m.kind, at: m.at }))])
+  }
+  const addAll = () => {
+    if (typeOk) onScenario((sc) => ({ ...sc, type: typeOk.id, typePicked: true }))
+    if (hz) onHorizon(clampHorizon(hz))
+    if (dirs.length) addDir(dirs)
+    if (advs.length) addAdv(advs)
+    if (mils.length) addMil(mils, hz ?? horizon)
+    if (lay) onView(lay.view)
+  }
+
+  const askClaude = async () => {
+    setStatus({ state: 'reading', note: '' })
+    try {
+      const r = await fetch('/api/read-scenario', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ story: story.slice(0, STORY_MAX) }) })
+      const body = await r.json().catch(() => ({}))
+      if (r.ok && body.reading) {
+        storeReading(key, body.reading)
+        setClaude({ key, reading: body.reading })
+        setStatus({ state: 'idle', note: '' })
+      } else {
+        setStatus({ state: 'failed', note: READ_FAIL[body.error] ?? "Claude couldn't read it just now, so this is what the free reader found." })
+      }
+    } catch {
+      setStatus({ state: 'failed', note: "Couldn't reach Claude, so this is what the free reader found." })
+    }
+  }
+
+  const months = (y) => horizonLabel(y)
+  return (
+    <div className="story">
+      <textarea
+        className="text"
+        rows={3}
+        maxLength={STORY_MAX}
+        placeholder="Tell it about your situation, e.g. I'm torn between staying at my job or going freelance. My lease ends in March and I have 6 months of savings."
+        aria-label="Describe your situation"
+        value={story}
+        onChange={(e) => onScenario((sc) => ({ ...sc, story: e.target.value }))}
+      />
+      {story.trim().length >= 12 && (
+        <div className="story-found">
+          <div className="story-head">
+            <small className="sc-sub">{any ? `What ${by} found` : f.directions.length + f.milestones.length + f.adversity.length ? `Everything ${by} found is on the map` : `${by === 'Claude' ? 'Claude' : 'The free reader'} found nothing to add yet`}</small>
+            {read ? (
+              <span className="muted tiny">read by Claude</span>
+            ) : (
+              <button className="chip" disabled={status.state === 'reading'} onClick={askClaude} title="Claude reads your description more carefully. Uses one of today's readings.">
+                {status.state === 'reading' ? 'Reading…' : '✦ Read my scenario'}
+              </button>
+            )}
+          </div>
+          {status.note && <small className="note">{status.note}</small>}
+          {lay && (
+            <div className="found-row layout-fit">
+              <span>
+                Best layout: <b>{VIEWS.find(([k]) => k === lay.view)?.[1]}</b>, because {lay.reason}.
+              </span>
+              <button className="chip go" onClick={() => onView(lay.view)}>Open</button>
+            </div>
+          )}
+          {dirs.length > 0 && (
+            <div className="found-row">
+              <span className="found-kind" title="Where your paths split">Options</span>
+              {dirs.map((d) => (
+                <button key={d} className="chip" onClick={() => addDir([d])}>+ {d}</button>
+              ))}
+            </div>
+          )}
+          {mils.length > 0 && (
+            <div className="found-row">
+              <span className="found-kind" title="Moments every path passes through">Fixed moments</span>
+              {mils.map((m) => (
+                <button key={m.label} className="chip" onClick={() => addMil([m])}>+ {m.label} · {months(m.at)}</button>
+              ))}
+            </div>
+          )}
+          {advs.length > 0 && (
+            <div className="found-row">
+              <span className="found-kind" title="Delays, blockers and risks">Pressures</span>
+              {advs.map((a) => (
+                <button key={a.label} className="chip" onClick={() => addAdv([a])}>+ {a.label}</button>
+              ))}
+            </div>
+          )}
+          {(typeOk || hz) && (
+            <div className="found-row">
+              {typeOk && <button className="chip" onClick={() => onScenario((sc) => ({ ...sc, type: typeOk.id, typePicked: true }))}>Type: {typeOk.name}</button>}
+              {hz && <button className="chip" onClick={() => onHorizon(clampHorizon(hz))}>Look {months(hz)} ahead</button>}
+            </div>
+          )}
+          {any ? <button className="chip go add-all" onClick={addAll}>Use all of these</button> : null}
+        </div>
+      )}
+    </div>
+  )
+}
+
 const HORIZON_PRESETS = [[0.5, '6m'], [1, '1y'], [2, '2y'], [3, '3y'], [5, '5y'], [10, '10y'], [20, '20y']]
 
 function CustomHorizon({ horizon, disabled, onHorizon }) {
@@ -2235,6 +2393,7 @@ function VariablesPanel({ weights, view, onView, values, onChange, groups, words
               onScenario((sc) => ({ ...sc, name, type: !sc.typePicked && guess ? guess : sc.type }))
             }}
           />
+          <StoryReader scenario={scenario} onScenario={onScenario} horizon={horizon} onHorizon={onHorizon} onMilestones={onMilestones} view={view} onView={onView} />
           <div className="sc-actions">
             <button className={editWords ? 'chip on' : 'chip'} onClick={() => setEditWords((x) => !x)}>
               {editWords ? '✓ Done editing words' : '✎ Use my own words'}

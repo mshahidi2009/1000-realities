@@ -178,11 +178,11 @@ body.resizing canvas { pointer-events: none; }
 .scenario .note { display: block; margin-top: 6px; color: #8b94a8; }
 .sc-actions { display: flex; align-items: center; gap: 10px; margin-top: 10px; flex-wrap: wrap; }
 .sc-actions .chip.on { border-color: #b26bff; color: #e3c8ff; }
-input.text {
+input.text, textarea.text {
   width: 100%; box-sizing: border-box; background: #0b0f1a; border: 1px solid #262e45; border-radius: 7px;
   color: #e6e9f0; font: inherit; padding: 7px 9px; outline: none;
 }
-input.text:focus { border-color: #b26bff; }
+input.text:focus, textarea.text:focus { border-color: #b26bff; }
 input.text.inline { padding: 3px 6px; font-size: 12px; }
 .var-head input.text.inline { flex: 1; margin-right: 8px; }
 .ends.edit { gap: 6px; margin-top: 3px; }
@@ -571,3 +571,17 @@ input.text.inline { padding: 3px 6px; font-size: 12px; }
 .custom-horizon input { width: 72px; background: #0b0f1a; border: 1px solid #262e44; border-radius: 6px; padding: 4px 8px; color: #eef1f7; }
 .custom-horizon select { background: #0b0f1a; border: 1px solid #262e44; border-radius: 6px; padding: 4px 6px; color: #eef1f7; }
 .custom-horizon small { font-size: 11px; }
+
+/* Description box and what was found in it */
+.story { margin-top: 8px; }
+.story textarea { width: 100%; box-sizing: border-box; resize: vertical; min-height: 64px; font: inherit; font-size: 13px; line-height: 1.4; }
+.story-found { margin-top: 8px; padding: 8px; border: 1px solid #262e44; border-radius: 8px; background: #0e1322; display: flex; flex-direction: column; gap: 6px; }
+.story-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.story-head .sc-sub { margin: 0; }
+.found-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: 12px; }
+.found-row .chip { font-size: 12px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.found-kind { color: #8a93a8; font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; margin-right: 2px; }
+.layout-fit { justify-content: space-between; flex-wrap: nowrap; gap: 8px; color: #cfd6e4; line-height: 1.35; }
+.add-all { align-self: flex-start; }
+.tiny { font-size: 11px; }
+.layout-fit .chip { flex: none; max-width: none; }

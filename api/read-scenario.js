@@ -1,0 +1,129 @@
+// "Read my scenario": Claude reads the user's description and returns the
+// directions, fixed moments, pressures, horizon and best-fit layout.
+//
+// Runs as a Vercel serverless function so the API key never reaches the
+// browser. Set ANTHROPIC_API_KEY in the Vercel project's environment
+// variables. Without it this returns 503 and the app keeps using its free
+// reader.
+//
+// Cost control: Claude Haiku 5.5 at low effort, input capped at 1,500
+// characters, a short answer, and a per-visitor daily limit. Set a monthly
+// spend limit on the Anthropic account as the hard cap.
+
+import Anthropic from '@anthropic-ai/sdk'
+import { jsonSchemaOutputFormat } from '@anthropic-ai/sdk/helpers/json-schema'
+
+const MODEL = 'claude-haiku-5-5'
+const STORY_MAX = 1500
+const DAILY_LIMIT = Number(process.env.READ_DAILY_LIMIT) || 10
+
+const TYPES = ['business', 'career', 'creative', 'life', 'relationship', 'health', 'study', 'other']
+const LAYOUTS = ['mindmap', 'strands', 'fractal', 'terrain', 'galaxy']
+
+const SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['type', 'directions', 'milestones', 'pressures', 'horizon_months', 'layout', 'layout_reason'],
+  properties: {
+    type: { type: 'string', enum: TYPES, description: 'The kind of decision.' },
+    directions: {
+      type: 'array',
+      description: 'The distinct options the person is choosing between, 2 to 7 words each, written as actions. Empty if they name none.',
+      items: { type: 'string' },
+    },
+    milestones: {
+      type: 'array',
+      description: 'Fixed moments that happen whichever option they choose (a lease ending, a due date, an exam, a funding decision).',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['label', 'kind', 'months_from_now'],
+        properties: {
+          label: { type: 'string', description: 'Up to 6 words.' },
+          kind: { type: 'string', enum: ['filter', 'shock', 'milestone'], description: 'filter: a make-or-break test. shock: something that hits from outside. milestone: a life event that resets the board.' },
+          months_from_now: { type: 'number' },
+        },
+      },
+    },
+    pressures: {
+      type: 'array',
+      description: 'Current pressures, blockers and risks.',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['label', 'kind', 'lasts_months'],
+        properties: {
+          label: { type: 'string', description: 'Up to 7 words.' },
+          kind: { type: 'string', enum: ['delay', 'blocker', 'risk'] },
+          lasts_months: { type: 'number', description: 'Roughly how long it lasts, 1 to 24.' },
+        },
+      },
+    },
+    horizon_months: { type: 'number', description: 'How far ahead they are thinking, in months. 0 if unclear.' },
+    layout: { type: 'string', enum: LAYOUTS },
+    layout_reason: { type: 'string', description: 'One short sentence to the person, starting lowercase, saying why this layout fits.' },
+  },
+}
+
+const SYSTEM = `You read a short description of a decision someone is facing and pull out what a scenario map needs. Use only what the description says; leave a list empty rather than inventing items. Today is ${new Date().toISOString().slice(0, 10)}; turn dates and seasons into months from now.
+
+Pick the layout that answers the question this situation is really asking:
+- mindmap: they are choosing between two or more distinct options.
+- strands: fixed moments come round whichever way they go, and paths converge through them.
+- fractal: small, repeated efforts or habits that may compound.
+- terrain: pressure, stress or a point where things could fall apart.
+- galaxy: mostly unknowns, with no clear options or pressures.`
+
+// Best effort: counts live per warm server instance, so this is a brake, not a wall.
+const counts = new Map()
+function overLimit(ip) {
+  const day = new Date().toISOString().slice(0, 10)
+  const k = `${day}:${ip}`
+  const n = (counts.get(k) ?? 0) + 1
+  counts.set(k, n)
+  if (counts.size > 5000) counts.clear()
+  return n > DAILY_LIMIT
+}
+
+const cache = new Map()
+
+export default async function handler(req, res) {
+  if (req.method !== 'POST') return res.status(405).json({ error: 'method' })
+  // Only this site's own pages may call it.
+  const origin = req.headers.origin
+  if (origin && new URL(origin).host !== req.headers.host) return res.status(403).json({ error: 'origin' })
+  if (!process.env.ANTHROPIC_API_KEY) return res.status(503).json({ error: 'not_configured' })
+
+  const story = String(req.body?.story ?? '').trim().slice(0, STORY_MAX)
+  if (story.length < 12) return res.status(400).json({ error: 'too_short' })
+
+  const key = story.toLowerCase().replace(/\s+/g, ' ')
+  if (cache.has(key)) return res.status(200).json({ reading: cache.get(key), cached: true })
+
+  const ip = String(req.headers['x-forwarded-for'] ?? '').split(',')[0].trim() || 'unknown'
+  if (overLimit(ip)) return res.status(429).json({ error: 'daily_limit', limit: DAILY_LIMIT })
+
+  const client = new Anthropic()
+  try {
+    const response = await client.messages.parse({
+      model: MODEL,
+      max_tokens: 4000,
+      output_config: { effort: 'low', format: jsonSchemaOutputFormat(SCHEMA) },
+      system: SYSTEM,
+      messages: [{ role: 'user', content: `<description>\n${story}\n</description>` }],
+    })
+    if (response.stop_reason !== 'end_turn' || !response.parsed_output) {
+      return res.status(502).json({ error: 'no_reading', reason: response.stop_reason })
+    }
+    const reading = response.parsed_output
+    if (cache.size > 500) cache.clear()
+    cache.set(key, reading)
+    return res.status(200).json({ reading })
+  } catch (error) {
+    if (error instanceof Anthropic.RateLimitError) return res.status(429).json({ error: 'busy' })
+    if (error instanceof Anthropic.AuthenticationError) return res.status(503).json({ error: 'not_configured' })
+    if (error instanceof Anthropic.APIError) return res.status(502).json({ error: 'api', status: error.status })
+    // parse() throws on a reply that isn't valid JSON.
+    return res.status(502).json({ error: 'no_reading' })
+  }
+}

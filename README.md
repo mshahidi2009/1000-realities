@@ -45,6 +45,12 @@ or venture, and watch about 1,000 realities grow over the horizon you choose, as
   turn where it gets decided marked. Below it: which of your variables make the goal likelier
   (tick the ones you'll change, then test them), checkpoints, and the risks on the path. You
   write an action and a date for each step; the plan saves as you type, and copies as text.
+- **Describe your situation**: write a few sentences under "Your scenario". A free reader in
+  the browser picks out the options you're weighing, fixed moments every path passes through
+  (a lease ending, a due date), pressures and blockers, the type of decision, and the layout
+  that fits best. Add each finding with one click, or all at once. **Read my scenario** asks
+  Claude (Haiku 5.5) to read it more carefully; see "Reading with Claude" below.
+- **Time horizon**: 6 months to 30 years, from presets or a custom value in months or years.
 
 Everything is deterministic: the same variables, seed and forks always grow the same tree.
 Settings are saved in the browser (localStorage).
@@ -57,6 +63,8 @@ Settings are saved in the browser (localStorage).
   anti-clutter rules (no overlaps, framing)
 - `src/plan.js`: the path to an outcome (route, odds per turn, levers); `src/PlanCanvas.jsx` draws it
 - `src/saved.js`: saved items and their settings; `src/SavedPanel.jsx` draws the list
+- `src/reader.js`: the free reader for the description, and the layout that fits it
+- `api/read-scenario.js`: the Vercel function behind "Read my scenario"
 - `src/App.jsx`: the 3D view and panels (react-force-graph-3d + three.js bloom)
 
 ## Run
@@ -65,6 +73,19 @@ Settings are saved in the browser (localStorage).
 npm install
 npm run dev     # http://localhost:5180
 ```
+
+## Reading with Claude
+
+"Read my scenario" calls `api/read-scenario.js`, a Vercel serverless function, so the API key
+never reaches the browser. To switch it on, add `ANTHROPIC_API_KEY` to the Vercel project's
+environment variables and redeploy. Without it the button says it isn't switched on and the
+free reader carries on.
+
+Costs are kept small: Claude Haiku 5.5 at low effort, 1,500 characters at most, only on a
+button press, the same text never read twice (cached in the browser and on the server), and
+10 readings per visitor per day (`READ_DAILY_LIMIT` to change it; counted per server
+instance, so it's a brake rather than a wall). Set a monthly spend limit on the Anthropic
+account as the hard cap. The description is sent to Anthropic only when the button is pressed.
 
 ## Next
 
