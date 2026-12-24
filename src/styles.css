@@ -150,8 +150,9 @@ body.resizing canvas { pointer-events: none; }
 .horizon output { font-size: 13px; font-weight: 650; }
 .horizon input[type='range'] { accent-color: #ffc53d; }
 .presets { display: flex; gap: 4px; margin-top: 8px; }
+.presets { gap: 3px; }
 .presets button {
-  flex: 1; padding: 3px 0; border-radius: 6px; font-size: 12px;
+  flex: 1 1 auto; min-width: 0; padding: 3px 2px; white-space: nowrap; border-radius: 6px; font-size: 12px;
   background: #121828; border: 1px solid #262e44; color: #aab3c5;
 }
 .presets button.on { background: #ffc53d; border-color: #ffc53d; color: #1a1406; font-weight: 650; }
@@ -565,3 +566,8 @@ input.text.inline { padding: 3px 6px; font-size: 12px; }
 /* ---------- back ---------- */
 .chip.back { flex: none; background: #ffc53d; border-color: #ffc53d; color: #1a1406; font-weight: 650; }
 .chip.back:hover { background: #ffd56e; }
+
+.custom-horizon { display: flex; align-items: center; gap: 6px; margin-top: 8px; }
+.custom-horizon input { width: 72px; background: #0b0f1a; border: 1px solid #262e44; border-radius: 6px; padding: 4px 8px; color: #eef1f7; }
+.custom-horizon select { background: #0b0f1a; border: 1px solid #262e44; border-radius: 6px; padding: 4px 6px; color: #eef1f7; }
+.custom-horizon small { font-size: 11px; }

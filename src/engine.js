@@ -11,7 +11,9 @@
 // Everything is deterministic: the same variables, seed and forks always
 // grow the same tree.
 
-export const HORIZON = { min: 1, max: 30, def: 10 }
+// The slider runs 1 to 30 years; presets and a custom value can go as short as 3 months.
+export const HORIZON = { min: 1, max: 30, def: 10, floor: 0.25 }
+export const clampHorizon = (h) => Math.max(HORIZON.floor, Math.min(HORIZON.max, Math.round(Number(h) * 12) / 12 || HORIZON.def))
 const STEP_FRACTIONS = [0, 0.05, 0.1, 0.2, 0.5, 1]
 
 // Years at depth 0..5 for a horizon in years.
@@ -29,7 +31,14 @@ export function timeLabel(t) {
   const y = Math.round(t * 10) / 10
   return `${y} year${y === 1 ? '' : 's'}`
 }
-export const horizonLabel = (h) => `${h} year${h === 1 ? '' : 's'}`
+export const horizonLabel = (h) => {
+  if (h < 1 - 0.001) {
+    const m = Math.round(h * 12)
+    return `${m} month${m === 1 ? '' : 's'}`
+  }
+  const y = Math.round(h * 10) / 10
+  return `${y} year${y === 1 ? '' : 's'}`
+}
 const MAX_BRANCH = 8
 const FORK_EXTRA = 2
 const FORK_MAX = 6

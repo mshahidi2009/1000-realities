@@ -9,6 +9,7 @@ import {
   ARCHETYPE_ORDER,
   EVENTS,
   HORIZON,
+  clampHorizon,
   ADVERSITY_KINDS,
   MILESTONE_KINDS,
   bottleneckEffects,
@@ -192,7 +193,7 @@ const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
 function loadSaved() {
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY))
-    if (saved?.vars) return { vars: { ...defaultVars(), ...saved.vars }, seed: saved.seed ?? 1, forks: saved.forks ?? {}, zMode: saved.zMode ?? 'fulfil', horizon: saved.horizon ?? HORIZON.def, view: VIEW_KEYS.includes(saved.view) ? saved.view : 'strands', question: saved.question ?? 'auto', scenario: { ...defaultScenario(), ...saved.scenario } }
+    if (saved?.vars) return { vars: { ...defaultVars(), ...saved.vars }, seed: saved.seed ?? 1, forks: saved.forks ?? {}, zMode: saved.zMode ?? 'fulfil', horizon: saved.horizon != null ? clampHorizon(saved.horizon) : HORIZON.def, view: VIEW_KEYS.includes(saved.view) ? saved.view : 'strands', question: saved.question ?? 'auto', scenario: { ...defaultScenario(), ...saved.scenario } }
   } catch {
     /* start fresh */
   }
@@ -1945,6 +1946,45 @@ export default function App() {
 
 // ---------- left: the variables ----------
 
+const HORIZON_PRESETS = [[0.5, '6m'], [1, '1y'], [2, '2y'], [3, '3y'], [5, '5y'], [10, '10y'], [20, '20y']]
+
+function CustomHorizon({ horizon, disabled, onHorizon }) {
+  const [unit, setUnit] = useState(horizon < 1 ? 'months' : 'years')
+  const [text, setText] = useState(String(unit === 'months' ? Math.round(horizon * 12) : Math.round(horizon * 10) / 10))
+  const apply = (t, u) => {
+    const x = Number(t)
+    if (!(x > 0)) return
+    onHorizon(clampHorizon(u === 'months' ? x / 12 : x))
+  }
+  return (
+    <div className="custom-horizon">
+      <input
+        type="number"
+        min={unit === 'months' ? 3 : 0.25}
+        max={unit === 'months' ? 360 : 30}
+        step={unit === 'months' ? 1 : 0.5}
+        value={text}
+        disabled={disabled}
+        aria-label="Custom horizon"
+        onChange={(e) => {
+          setText(e.target.value)
+          apply(e.target.value, unit)
+        }}
+      />
+      <select value={unit} disabled={disabled} aria-label="Unit" onChange={(e) => {
+        const u = e.target.value
+        const t = u === 'months' ? String(Math.round(horizon * 12)) : String(Math.round(horizon * 10) / 10)
+        setUnit(u)
+        setText(t)
+      }}>
+        <option value="months">months</option>
+        <option value="years">years</option>
+      </select>
+      <small className="muted">3 months to 30 years</small>
+    </div>
+  )
+}
+
 // The directions the user is weighing. Each one becomes a first branch of the tree.
 // Recent events already causing delays, blockers or risks. Each one hits every
 // reality from Now: how hard, and for how long, is the user's call.
@@ -2138,6 +2178,8 @@ function DirectionCompare({ tree, onSelect, sameTraits }) {
 }
 
 function VariablesPanel({ weights, view, onView, values, onChange, groups, words, scenario, onScenario, realities, phone, editingFork, onStopEditing, onHide, onReset, horizon, onHorizon, milestones, onMilestones }) {
+  // Custom: any horizon from 3 months to 30 years, typed in months or years.
+  const [customHorizon, setCustomHorizon] = useState(false)
   const [editWords, setEditWords] = useState(false)
   // The custom reality count being typed, before Grow commits it (null when not editing).
   const [customCount, setCustomCount] = useState(null)
@@ -2321,7 +2363,7 @@ function VariablesPanel({ weights, view, onView, values, onChange, groups, words
           min={HORIZON.min}
           max={HORIZON.max}
           step={1}
-          value={horizon}
+          value={Math.max(HORIZON.min, horizon)}
           disabled={Boolean(editingFork)}
           onChange={(e) => onHorizon(Number(e.target.value))}
         />
@@ -2330,12 +2372,18 @@ function VariablesPanel({ weights, view, onView, values, onChange, groups, words
           <span>{horizonLabel(HORIZON.max)}</span>
         </div>
         <div className="presets" role="group" aria-label="Quick horizons">
-          {[1, 2, 3, 5, 10, 20].map((h) => (
-            <button key={h} className={horizon === h ? 'on' : ''} disabled={Boolean(editingFork)} onClick={() => onHorizon(h)}>
-              {h}y
+          {HORIZON_PRESETS.map(([h, name]) => (
+            <button key={h} className={!customHorizon && horizon === h ? 'on' : ''} disabled={Boolean(editingFork)} onClick={() => { setCustomHorizon(false); onHorizon(h) }}>
+              {name}
             </button>
           ))}
+          <button className={customHorizon || !HORIZON_PRESETS.some(([h]) => h === horizon) ? 'on' : ''} disabled={Boolean(editingFork)} onClick={() => setCustomHorizon((o) => !o)} title="Any horizon from 3 months to 30 years">
+            Custom
+          </button>
         </div>
+        {(customHorizon || !HORIZON_PRESETS.some(([h]) => h === horizon)) && (
+          <CustomHorizon horizon={horizon} disabled={Boolean(editingFork)} onHorizon={onHorizon} />
+        )}
         {editingFork && <small className="note">The horizon applies to the whole tree. Change it in the base settings.</small>}
       </section>
       {!editingFork && (

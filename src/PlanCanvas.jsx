@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { ARCHETYPES, GOOD_SCORE } from './engine.js'
+import { ARCHETYPES, GOOD_SCORE, horizonLabel } from './engine.js'
 import { analyzePath, leverEffects, testLevers } from './plan.js'
 
 const pct = (p) => (p >= 0.995 ? '100%' : p < 0.0005 ? '0%' : p >= 0.1 ? `${(p * 100).toFixed(0)}%` : p >= 0.001 ? `${(p * 100).toFixed(1)}%` : `${(p * 100).toFixed(2)}%`)
@@ -75,7 +75,7 @@ export default function PlanCanvas({ tree, seed, goal, goalOptions, onGoal, plan
   const label = (k) => words.vars.find((v) => v.key === k)?.label ?? k
 
   const copyText = () => {
-    const L = [`Plan: ${a.goal.title}`, `Aim: a ${arch.name} ending at ${a.horizon} years. Odds from now: ${pct(a.start)}.`, '']
+    const L = [`Plan: ${a.goal.title}`, `Aim: a ${arch.name} ending at ${horizonLabel(a.horizon)}. Odds from now: ${pct(a.start)}.`, '']
     for (const s of a.steps) {
       const p = step(s.id)
       L.push(`${s.when}: ${s.label}${a.hinge?.id === s.id ? ' (where it gets decided)' : ''}`)
@@ -132,7 +132,7 @@ export default function PlanCanvas({ tree, seed, goal, goalOptions, onGoal, plan
           <h1>{a.goal.title}</h1>
           <p className="plan-lede">
             {a.goal.kind === 'reality'
-              ? `One reality that ends ${arch.name} at ${a.horizon} years, scoring ${Math.round(a.end.score)} / 100 for you${a.end.score >= GOOD_SCORE ? '' : ', below the ends-well line'}.`
+              ? `One reality that ends ${arch.name} at ${horizonLabel(a.horizon)}, scoring ${Math.round(a.end.score)} / 100 for you${a.end.score >= GOOD_SCORE ? '' : ', below the ends-well line'}.`
               : a.goal.kind === 'ending'
                 ? `${a.count.toLocaleString()} realities on the map end this way: ${pct(a.share)} of futures. The path below is the route most of them take.`
                 : `${a.count.toLocaleString()} realities in this set, ${a.goal.targets.filter((n) => n.archetype === a.ending).length.toLocaleString()} of them ending ${arch.name}, the most common ending among them. The path below is the route most of them take, and the odds are for a ${arch.name} ending.`}
@@ -150,7 +150,7 @@ export default function PlanCanvas({ tree, seed, goal, goalOptions, onGoal, plan
             )}
             <div>
               <b>{a.steps.length}</b>
-              <span>turns from now to {a.horizon} years</span>
+              <span>turns from now to {horizonLabel(a.horizon)}</span>
             </div>
           </div>
         </section>
