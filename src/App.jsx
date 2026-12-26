@@ -1980,7 +1980,8 @@ const READ_FAIL = {
 // The description box, what the free reader (or Claude) found in it, and
 // buttons to use each finding.
 function StoryReader({ scenario, onScenario, horizon, onHorizon, onMilestones, view, onView }) {
-  const story = scenario.story ?? ''
+  // Read the name too: people often describe the whole situation there.
+  const story = [scenario.name, scenario.story].map((x) => (x ?? '').trim()).filter(Boolean).join('. ').replace(/([.!?])\.\s/g, '$1 ')
   const key = storyKey(story)
   const free = useMemo(() => readStory(story), [story])
   const [claude, setClaude] = useState(null) // { key, reading }
@@ -2037,13 +2038,14 @@ function StoryReader({ scenario, onScenario, horizon, onHorizon, onMilestones, v
   const months = (y) => horizonLabel(y)
   return (
     <div className="story">
+      <small className="sc-sub">Describe your situation <span className="muted">(optional, the more the better)</span></small>
       <textarea
         className="text"
         rows={3}
         maxLength={STORY_MAX}
         placeholder="Tell it about your situation, e.g. I'm torn between staying at my job or going freelance. My lease ends in March and I have 6 months of savings."
         aria-label="Describe your situation"
-        value={story}
+        value={scenario.story ?? ''}
         onChange={(e) => onScenario((sc) => ({ ...sc, story: e.target.value }))}
       />
       {story.trim().length >= 12 && (
