@@ -81,8 +81,7 @@ passwords). Signing up requires ticking the User Agreement and the Privacy Polic
 public at `/terms` and `/privacy`. Environments save to the account as you work; the environments
 drawer (its chip is in the top bar) also has sign out and delete account.
 
-- `src/legal.js`: the text of both documents. **Fill in the `[bracketed]` values and have a lawyer
-  review it before launch.** Changing `LEGAL_VERSION` asks everyone to agree again.
+- `src/legal.js`: the text of both documents. **Have a lawyer review it before launch.** Changing `LEGAL_VERSION` asks everyone to agree again.
 - `src/cloud.js`: the Supabase connection and saved environments
 - `src/auth.js`: sign-in and the agreement record; `src/AuthGate.jsx` draws the screens
 - `supabase/migrations/`: the agreement table and the delete-account function

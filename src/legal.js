@@ -1,6 +1,6 @@
 // The User Agreement and Privacy Policy, shown at sign-up and at /terms and /privacy.
 //
-// Fill in the [bracketed] values before launch, and have a lawyer review the text.
+// Have a lawyer review the text before launch.
 // Changing LEGAL_VERSION asks every user to agree again at their next visit, so
 // change it for real changes to the text and not for typos.
 
@@ -9,8 +9,8 @@ const EFFECTIVE = 'December 26, 2026'
 
 const OPERATOR = 'Areteon Labs LLC'
 const CONTACT = 'hello@areteonlabs.io'
-const ADDRESS = '[mailing address]'
-const STATE = '[state]'
+const ADDRESS = '2020 Cortez Avenue, Vero Beach, FL 32960'
+const STATE = 'Florida'
 
 // Sections are [heading, ...blocks]; a block is a paragraph, or an array of bullet points.
 export const DOCS = {
