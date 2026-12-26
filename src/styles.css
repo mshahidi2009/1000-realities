@@ -585,3 +585,31 @@ input.text.inline { padding: 3px 6px; font-size: 12px; }
 .add-all { align-self: flex-start; }
 .tiny { font-size: 11px; }
 .layout-fit .chip { flex: none; max-width: none; }
+
+/* Account and environments */
+.chip.account { display: inline-flex; align-items: center; gap: 6px; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: none; }
+.sync-dot { width: 7px; height: 7px; border-radius: 50%; background: #5b647b; flex: none; }
+.sync-dot.saved { background: #34d399; }
+.sync-dot.saving { background: #ffc53d; }
+.sync-dot.error { background: #f87171; }
+.account-panel section { display: flex; flex-direction: column; gap: 6px; }
+.account-form { display: flex; flex-direction: column; gap: 10px; }
+.account-form p { margin: 0; }
+.account-form label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: #aab3c5; }
+.account-form .chip.go { align-self: flex-start; padding: 6px 16px; }
+.account-alt { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: #aab3c5; }
+.account-alt .link, .account-foot .link { padding: 0; font-size: 12px; text-align: left; }
+.account-msg { margin: 0; font-size: 12px; line-height: 1.4; padding: 8px 10px; border-radius: 8px; }
+.account-msg.ok { background: rgba(52, 211, 153, 0.1); color: #a7f3d0; }
+.account-msg.err { background: rgba(248, 113, 113, 0.1); color: #fecaca; }
+.env-name { font-weight: 650; }
+.env-new { display: flex; gap: 6px; }
+.env-new .text { flex: 1; min-width: 0; }
+.env-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 11px; border-radius: 10px; background: #111727; border: 1px solid #222a40; }
+.env-row.on { border-color: #ffc53d66; }
+.env-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.env-info b { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.env-info small { font-size: 11px; }
+.env-actions { display: flex; gap: 4px; flex: none; }
+.env-make { flex-direction: row !important; flex-wrap: wrap; }
+.account-foot { margin-top: auto; display: flex; justify-content: space-between; align-items: center; gap: 8px; border-top: 1px solid #222a40; padding-top: 10px; }

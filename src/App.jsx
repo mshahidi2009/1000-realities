@@ -32,6 +32,8 @@ import {
   CRITERIA,
   GOOD_SCORE,
 } from './engine.js'
+import AccountPanel from './AccountPanel.jsx'
+import { accountsAvailable, supabase, createEnvironment, getEnvironment, listEnvironments, updateEnvironment, cleanName } from './cloud.js'
 import { readStory, cleanReading, storyKey, STORY_MAX } from './reader.js'
 import {
   DIRECTION_TRAITS,
@@ -191,6 +193,16 @@ const pct = (p) => (p >= 0.1 ? `${(p * 100).toFixed(0)}%` : p >= 0.001 ? `${(p *
 const oneIn = (p) => (p > 0.5 ? 'more likely than not' : `about 1 in ${Math.round(1 / p).toLocaleString()}`)
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
 
+const ENV_KEY = '1000-realities:env:v1'
+function loadEnvRef() {
+  try {
+    const e = JSON.parse(localStorage.getItem(ENV_KEY))
+    return e?.id ? e : null
+  } catch {
+    return null
+  }
+}
+
 function loadSaved() {
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY))
@@ -339,6 +351,105 @@ export default function App() {
   const [savedItems, setSavedItems] = useState(loadSavedItems)
   useEffect(() => storeSavedItems(savedItems), [savedItems])
   const [showSaved, setShowSaved] = useState(false)
+
+  // ---------- account and saved environments ----------
+  // Signed out, everything lives in this browser as before. Signed in, the
+  // environment on the map is saved to the account as it changes.
+  const [user, setUser] = useState(null)
+  const [env, setEnv] = useState(loadEnvRef) // { id, name, userId } of the environment on the map
+  const [sync, setSync] = useState('idle')
+  const [showAccount, setShowAccount] = useState(false)
+  const [accountNotice, setAccountNotice] = useState('')
+  useEffect(() => {
+    if (!supabase) return
+    supabase.auth.getSession().then(({ data }) => setUser(data.session?.user ?? null))
+    const { data } = supabase.auth.onAuthStateChange((_e, session) => setUser(session?.user ?? null))
+    return () => data.subscription.unsubscribe()
+  }, [])
+  useEffect(() => {
+    try {
+      if (env) localStorage.setItem(ENV_KEY, JSON.stringify(env))
+      else localStorage.removeItem(ENV_KEY)
+    } catch { /* storage unavailable */ }
+  }, [env])
+  const snapshot = useMemo(() => ({ vars, forks, seed, zMode, horizon, view, question, scenario }), [vars, forks, seed, zMode, horizon, view, question, scenario])
+  const skipSave = useRef(false)
+  // Put an environment from the account on the map.
+  const applyEnv = (row) => {
+    const s = row.settings ?? {}
+    const v = { ...defaultVars(), ...s.vars }
+    const h = s.horizon != null ? clampHorizon(s.horizon) : HORIZON.def
+    skipSave.current = true
+    setVars(v)
+    setForks(s.forks ?? {})
+    setSeed(s.seed ?? 1)
+    setZMode(s.zMode ?? 'fulfil')
+    setHorizon(h)
+    setView(VIEW_KEYS.includes(s.view) ? s.view : 'strands')
+    setQuestion(s.question ?? 'auto')
+    setScenario({ ...defaultScenario(), ...s.scenario })
+    setCommitted({ vars: v, forks: s.forks ?? {}, horizon: h })
+    setSavedItems(Array.isArray(row.saved) ? row.saved : [])
+    setIsolate(null)
+    setFocusId('r')
+    setSelectedId('r')
+    setEnv({ id: row.id, name: row.name, userId: row.user_id })
+    setSync('saved')
+  }
+  const openEnv = (id) =>
+    getEnvironment(id)
+      .then((row) => {
+        applyEnv(row)
+        setAccountNotice('')
+      })
+      .catch(() => setAccountNotice("Couldn't open that environment. Try again."))
+  const saveNewEnv = (name) =>
+    createEnvironment({ name: cleanName(name || scenario.name || 'My environment'), settings: snapshot, saved: savedItems })
+      .then((row) => {
+        setEnv({ id: row.id, name: row.name, userId: user?.id })
+        setSync('saved')
+        setAccountNotice('')
+      })
+      .catch(() => setAccountNotice("Couldn't save it to your account. Try again."))
+  const startBlankEnv = () => {
+    const blank = { vars: defaultVars(), forks: {}, seed: 1, zMode: 'fulfil', horizon: HORIZON.def, view: 'strands', question: 'auto', scenario: defaultScenario() }
+    createEnvironment({ name: 'New environment', settings: blank, saved: [] })
+      .then((row) => applyEnv({ ...row, settings: blank, saved: [] }))
+      .catch(() => setAccountNotice("Couldn't start a new one. Try again."))
+  }
+  // On signing in: keep going with this environment if it's this account's;
+  // the first time, save what's on the map; otherwise let them choose.
+  useEffect(() => {
+    if (!user) {
+      setSync('idle')
+      if (env) setEnv(null)
+      return
+    }
+    if (env?.userId === user.id) return
+    listEnvironments()
+      .then((rows) => {
+        if (!rows.length) return saveNewEnv(scenario.name || 'My first environment')
+        setEnv(null)
+        setAccountNotice('Welcome back. Open one of your environments below, or save what is on the map now as a new one.')
+        setShowAccount(true)
+      })
+      .catch(() => {})
+  }, [user])
+  // Save changes to the account after a short pause.
+  useEffect(() => {
+    if (!user || !env?.id || env.userId !== user.id) return
+    if (skipSave.current) {
+      skipSave.current = false
+      return
+    }
+    setSync('saving')
+    const t = setTimeout(() => {
+      updateEnvironment(env.id, { name: env.name, settings: snapshot, saved: savedItems })
+        .then(() => setSync('saved'))
+        .catch(() => setSync('error'))
+    }, 1200)
+    return () => clearTimeout(t)
+  }, [snapshot, savedItems, env?.id, env?.name, user])
   const settings = useMemo(() => settingsOf({ vars: committed.vars, forks: committed.forks, seed, horizon: committed.horizon, scenario }), [committed, seed, scenario])
   const currentKey = useMemo(() => settingsKey(settings), [settings])
   // The engine levers for a set of slider values, as the map grows them (optionally for one direction).
@@ -1410,6 +1521,24 @@ export default function App() {
     setShowDetails(show)
   }
 
+  const accountChip = accountsAvailable ? (
+            <button
+              className={showAccount ? 'chip account on' : 'chip account'}
+              onClick={() => { setShowSaved(false); setMoreOpen(false); setShowAccount((o) => !o) }}
+              aria-expanded={showAccount}
+              title={user ? `${env ? env.name : 'Not saved to your account'} · ${user.email}` : 'Sign in to keep your environments in your account'}
+            >
+              {user ? (
+                <>
+                  <i className={`sync-dot ${env ? sync : 'off'}`} aria-hidden="true" />
+                  {env ? env.name : 'Not saved'}
+                </>
+              ) : (
+                'Sign in'
+              )}
+            </button>
+  ) : null
+
   return (
     <div className={phone ? 'app phone' : 'app'} style={phone ? undefined : { gridTemplateColumns: `${lw}px 1fr ${rw}px` }}>
       {showVars ? (
@@ -1518,9 +1647,10 @@ export default function App() {
               ← Back
             </button>
           )}
-          <button className={showSaved ? 'chip star on' : 'chip star'} onClick={() => setShowSaved((o) => !o)} aria-expanded={showSaved} title="Realities and sets you saved, and your plans">
+          <button className={showSaved ? 'chip star on' : 'chip star'} onClick={() => { setShowAccount(false); setShowSaved((o) => !o) }} aria-expanded={showSaved} title="Realities and sets you saved, and your plans">
             ★ Saved{savedItems.length ? ` · ${savedItems.length}` : ''}
           </button>
+          {!phone && accountChip}
           <nav className="trail" aria-label="Where you are in the tree">
             {pathTo(tree, focus).map((id, i) => (
               <span key={id}>
@@ -1559,6 +1689,7 @@ export default function App() {
             </nav>
           )}
           <div className={phone && !moreOpen ? 'toggles folded' : 'toggles'}>
+            {phone && accountChip}
             <label className="chip select layout" title="Pick a question and the map switches to the layout that answers it">
               Asking:
               <select value={question === 'auto' ? 'auto' : (VIEW_QUESTION[view] ?? question)} onChange={(e) => askQuestion(e.target.value)}>
@@ -1879,6 +2010,21 @@ export default function App() {
             onReset={() => setRightW(RIGHT.def)}
           />
         )}
+      {showAccount && (
+        <AccountPanel
+          user={user}
+          envId={env?.id}
+          envName={env?.name ?? ''}
+          sync={sync}
+          notice={accountNotice}
+          onRename={(name) => setEnv((e) => (e ? { ...e, name } : e))}
+          onOpen={openEnv}
+          onSaveNew={saveNewEnv}
+          onStartBlank={startBlankEnv}
+          onDeleted={(id) => env?.id === id && setEnv(null)}
+          onClose={() => setShowAccount(false)}
+        />
+      )}
       {showSaved && (
         <SavedPanel
           items={savedItems}
