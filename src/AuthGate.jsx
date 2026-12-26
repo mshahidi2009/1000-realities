@@ -1,5 +1,6 @@
-import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react'
-import { AccountContext, checkCode, hasAgreed, linkResult, recordAgreement, sendCode, signOut, supabase } from './auth.js'
+import { Suspense, lazy, useEffect, useRef, useState } from 'react'
+import { checkCode, hasAgreed, linkResult, recordAgreement, sendCode, signOut } from './auth.js'
+import { supabase } from './cloud.js'
 import { LegalDialog } from './Legal.jsx'
 import './auth.css'
 
@@ -241,6 +242,7 @@ export default function AuthGate() {
 
   useEffect(() => {
     linkResult.then((error) => setLink({ done: true, error }))
+    if (!supabase) return setUser(null)
     const { data } = supabase.auth.onAuthStateChange((_event, session) => {
       // Token refreshes bring a new object for the same person; keep the old one so the map isn't disturbed.
       setUser((u) => (u && u.id === session?.user.id ? u : session?.user ?? null))
@@ -260,7 +262,6 @@ export default function AuthGate() {
     return () => { live = false }
   }, [user, attempt])
 
-  const account = useMemo(() => ({ email: user?.email }), [user])
   const agreed = answer.id === user?.id ? answer.is : 'checking'
   const loading = <div className="auth-wait" role="status">Loading…</div>
 
@@ -279,8 +280,6 @@ export default function AuthGate() {
     )
   }
   return (
-    <AccountContext.Provider value={account}>
-      <Suspense fallback={loading}><App /></Suspense>
-    </AccountContext.Provider>
+    <Suspense fallback={loading}><App /></Suspense>
   )
 }

@@ -60,9 +60,8 @@
 .legal-page nav { display: flex; justify-content: space-between; gap: 16px; max-width: 68ch; margin: 0 auto 36px; font-size: 14px; }
 .legal-page nav a { color: #ffd98a; text-underline-offset: 3px; }
 
-/* ---------- account, at the foot of the variables panel ---------- */
-.account { margin-top: 16px; }
-.account summary small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+/* ---------- account, at the foot of the environments drawer ---------- */
+footer.account { margin-top: 16px; padding-top: 12px; border-top: 1px solid #1a2032; }
 .account-links { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
 .account .danger { color: #ff8a95; }
 .account-delete p { margin: 0 0 10px; color: #c4cad8; }

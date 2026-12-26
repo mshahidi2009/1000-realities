@@ -1,9 +1,8 @@
-import { useContext, useState } from 'react'
-import { AccountContext, deleteAccount, signOut } from './auth.js'
+import { useState } from 'react'
+import { deleteAccount, signOut } from './auth.js'
 
 // Sign out, the legal pages, and deleting the account for good.
-export default function AccountSection() {
-  const { email } = useContext(AccountContext)
+export default function AccountSection({ email }) {
   const [step, setStep] = useState('idle') // idle | confirm | deleting | failed
   const remove = async () => {
     setStep('deleting')
@@ -14,11 +13,8 @@ export default function AccountSection() {
     }
   }
   return (
-    <details className="account">
-      <summary>
-        <span>Account</span>
-        <small>{email}</small>
-      </summary>
+    <footer className="account">
+      <small className="muted">Signed in as {email}</small>
       {step === 'idle' ? (
         <div className="account-links">
           <button className="link" onClick={signOut}>Sign out</button>
@@ -28,12 +24,12 @@ export default function AccountSection() {
         </div>
       ) : (
         <div className="account-delete">
-          <p>Delete your account, and the scenarios, saved realities and plans on this device? This can't be undone.</p>
+          <p>Delete your account and all your environments, saved realities and plans, here and on your other devices? This can't be undone.</p>
           {step === 'failed' && <p className="auth-error" role="alert">Your account wasn't deleted. Check your connection and try again.</p>}
           <button className="chip danger" disabled={step === 'deleting'} onClick={remove}>{step === 'deleting' ? 'Deleting…' : 'Delete my account'}</button>
           <button className="chip" disabled={step === 'deleting'} onClick={() => setStep('idle')}>Keep it</button>
         </div>
       )}
-    </details>
+    </footer>
   )
 }

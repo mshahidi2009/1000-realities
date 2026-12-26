@@ -98,6 +98,8 @@ export function readStory(text = '', now = new Date()) {
   const seen = new Set()
   const directions = [...suggestDirections(story), ...moreDirections(story)].filter((d) => {
     const k = d.toLowerCase()
+    // "my contract ends in June" is a fixed moment, not an option.
+    if (timeIn(d, now) != null || PRESSURE_WORDS.test(d) || BLOCK_WORDS.test(d)) return false
     if (seen.has(k)) return false
     seen.add(k)
     return true

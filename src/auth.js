@@ -1,19 +1,6 @@
 // Sign-in with a one-time code or link, and the record of what each user agreed to.
-import { createContext } from 'react'
-import { createClient } from '@supabase/supabase-js'
+import { arrival, supabase } from './cloud.js'
 import { LEGAL_VERSION } from './legal.js'
-
-// The publishable key is meant to be public: row-level security protects the data.
-const URL_ = import.meta.env.VITE_SUPABASE_URL ?? 'https://urhievzbldpbhlgtqtqw.supabase.co'
-const KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY ?? 'sb_publishable_RqTQiAdPOwmtcA5pXRz_bw_GyVElw_N'
-
-// Read the emailed link before the client is created, because it tidies the address bar itself.
-const query = new URLSearchParams(window.location.search)
-const hash = new URLSearchParams(window.location.hash.slice(1))
-const tokenHash = query.get('token_hash')
-const linkFailed = hash.get('error_code') ?? query.get('error_code')
-
-export const supabase = createClient(URL_, KEY)
 
 const cleanAddress = () => window.history.replaceState(null, '', window.location.pathname)
 
@@ -31,9 +18,11 @@ const say = (error) => MESSAGES[error.code] ?? "Couldn't reach the sign-in servi
 
 // Finishes sign-in from an emailed link. Runs once per page load; resolves to an error message or null.
 export const linkResult = (async () => {
-  if (linkFailed) {
+  if (!supabase) return 'This browser is blocking storage, so sign-in can\'t work here. Allow site data or open the app in a normal browser window.'
+  const { tokenHash, failed } = arrival
+  if (failed) {
     cleanAddress()
-    return MESSAGES[linkFailed] ?? MESSAGES.otp_expired
+    return MESSAGES[failed] ?? MESSAGES.otp_expired
   }
   if (!tokenHash) return null
   const { error } = await supabase.auth.verifyOtp({ token_hash: tokenHash, type: 'email' })
@@ -44,6 +33,7 @@ export const linkResult = (async () => {
 // Emails a code and link. Signing up carries the agreement along, so it's recorded
 // even if the link is opened in a different browser.
 export async function sendCode(email, signUp) {
+  if (!supabase) return linkResult
   const { error } = await supabase.auth.signInWithOtp({
     email,
     options: {
@@ -96,12 +86,10 @@ export const signOut = () => supabase.auth.signOut({ scope: 'local' })
 export async function deleteAccount() {
   const { error } = await supabase.rpc('delete_my_account')
   if (error) throw error
+  await signOut()
   try {
     for (const k of Object.keys(localStorage)) if (k.startsWith('1000-realities:')) localStorage.removeItem(k)
   } catch { /* storage unavailable */ }
-  await signOut()
   // Reload so nothing still in memory is saved back to this device.
   window.location.replace('/')
 }
-
-export const AccountContext = createContext(null)
