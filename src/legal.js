@@ -8,7 +8,7 @@ export const LEGAL_VERSION = '2026-12-26'
 const EFFECTIVE = 'December 26, 2026'
 
 const OPERATOR = '[Legal name of the company or person who runs the app]'
-const CONTACT = '[contact email]'
+const CONTACT = 'hello@areteonlabs.io'
 const ADDRESS = '[mailing address]'
 const STATE = '[state]'
 
