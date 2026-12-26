@@ -1,0 +1,7 @@
+<!-- Paste into BOTH "Magic link or OTP" and "Confirm sign up" under Authentication > Email Templates.
+     Suggested subject: Your 1000 Realities sign-in code -->
+<h2>Sign in to 1000 Realities</h2>
+<p>Your one-time code:</p>
+<p style="font-size:28px;font-weight:bold;letter-spacing:6px">{{ .Token }}</p>
+<p>Or use this one-time link: <a href="{{ .RedirectTo }}?token_hash={{ .TokenHash }}&type=email">Sign in to 1000 Realities</a></p>
+<p>Use either one, once. If you didn't ask for this, you can ignore this email.</p>

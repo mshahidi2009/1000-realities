@@ -78,6 +78,7 @@ import { buildTerrain } from './terrain.js'
 import { QUESTIONS, VIEW_QUESTION, answer } from './insights.js'
 import { resolveGoal } from './plan.js'
 import { emptyPlan, findItem, loadSavedItems, makeItem, settingsKey, settingsOf, storeSavedItems } from './saved.js'
+import AccountSection from './AccountSection.jsx'
 import SavedPanel from './SavedPanel.jsx'
 import PlanCanvas from './PlanCanvas.jsx'
 
@@ -2710,6 +2711,7 @@ function VariablesPanel({ weights, view, onView, values, onChange, groups, words
           Reset variables to defaults
         </button>
       )}
+      <AccountSection />
     </aside>
   )
 }
