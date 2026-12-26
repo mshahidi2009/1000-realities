@@ -88,7 +88,7 @@ out and delete account.
 
 To switch it on, in the Supabase project:
 
-1. Run the SQL in `supabase/migrations/`.
+1. Run the SQL in `supabase/migrations/` (already done on the `1000-realities` project).
 2. **Authentication > URL Configuration**: set the Site URL to the live address, and add it (with a
    trailing `/`) and `http://localhost:5180/` to the redirect URLs.
 3. **Authentication > SMTP**: connect an email provider (Resend, Postmark...). Until then Supabase
