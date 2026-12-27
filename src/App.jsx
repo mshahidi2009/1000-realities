@@ -88,7 +88,7 @@ import { emptyPlan, findItem, loadSavedItems, withKeys, makeItem, settingsKey, s
 import SavedPanel from './SavedPanel.jsx'
 import PlanCanvas from './PlanCanvas.jsx'
 import Workspace, { Checklist } from './Workspace.jsx'
-import { makeChecklist, progress } from './checklist.js'
+import { makeChecklist, progress, PLAN_TYPES, plansOf } from './checklist.js'
 
 const STORAGE_KEY = '1000-realities:v1'
 const LAYOUT_KEY = '1000-realities:layout:v1'
@@ -506,7 +506,7 @@ export default function App({ user, onSignIn }) {
     }
   }
   const savedFor = (goal) => findItem(savedItems, goal, currentKey)
-  const hasPlan = (it) => it?.checklist || (it?.plan && (Object.values(it.plan.steps).some((x) => x.action || x.by) || it.plan.checkpoints.length || Object.values(it.plan.risks).some(Boolean) || it.plan.notes || Object.keys(it.plan.levers).length))
+  const hasPlan = (it) => plansOf(it).length > 0 || (it?.plan && (Object.values(it.plan.steps).some((x) => x.action || x.by) || it.plan.checkpoints.length || Object.values(it.plan.risks).some(Boolean) || it.plan.notes || Object.keys(it.plan.levers).length))
   const saveGoal = (goal, plan = null) => {
     const it = { ...makeItem({ goal, settings, title: goalTitle(goal), summary: summarize(goal) }), plan }
     setSavedItems((list) => [it, ...list])
@@ -526,11 +526,12 @@ export default function App({ user, onSignIn }) {
   const removeItem = (id) => setSavedItems((list) => list.filter((x) => x.id !== id))
   // Pin a reality's checklist to the account: it joins Saved (or the star already there) and shows in the workspace.
   // Signed in with nothing open from the account, the map is saved as a new environment so the plan reaches the workspace.
-  const pinPlan = (goal, checklist) => {
+  const pinPlan = (goal, plan) => {
+    const field = PLAN_TYPES[plan.type ?? 'pursue'].field
     const it = savedFor(goal)
     const next = it
-      ? savedItems.map((x) => (x.id === it.id ? { ...x, checklist, pinned: true, updated: Date.now() } : x))
-      : [{ ...makeItem({ goal, settings, title: goalTitle(goal), summary: summarize(goal) }), checklist, pinned: true }, ...savedItems]
+      ? savedItems.map((x) => (x.id === it.id ? { ...x, [field]: plan, pinned: true, updated: Date.now() } : x))
+      : [{ ...makeItem({ goal, settings, title: goalTitle(goal), summary: summarize(goal) }), [field]: plan, pinned: true }, ...savedItems]
     setSavedItems(next)
     if (user && !env) saveNewEnv(scenario.name || 'My environment', next)
     askToSave()
@@ -1160,8 +1161,9 @@ export default function App({ user, onSignIn }) {
     setSprout({ root: 'r', depth: 0 })
   }
 
-  const forkHere = () => {
-    const n = tree.nodes[selected]
+  const forkHere = (at = selected) => {
+    const n = tree.nodes[at]
+    setSelectedId(at)
     // A what-if starts from the settings in force at this point: the nearest what-if above it, or the base.
     const from = pathTo(tree, n.id).reverse().find((id) => forks[id])
     const start = valuesFor(words, (from && forkValues(forks[from])) || vars)
@@ -1679,31 +1681,21 @@ export default function App({ user, onSignIn }) {
         />
 
         <header className="topbar">
-          {!showVars && (
+          {!showVars && !phone && (
             <button className="chip" onClick={openVars}>
               ☰ Variables
             </button>
-          )}
-          {phone && (
-            <>
-              {!showDetails && (
-                <button className="chip" onClick={openDetails}>
-                  Details
-                </button>
-              )}
-              <button className={moreOpen ? 'chip more on' : 'chip more'} onClick={() => setMoreOpen((o) => !o)} aria-expanded={moreOpen} title="Layout, realities and more">
-                {moreOpen ? '✕' : '⋯'}
-              </button>
-            </>
           )}
           {backTo && (
             <button className="chip back" onClick={goBack} title={`Back to ${backTo} (Esc)`}>
               ← Back
             </button>
           )}
-          <button className={showSaved ? 'chip star on' : 'chip star'} onClick={() => { setShowAccount(false); setShowSaved((o) => !o) }} aria-expanded={showSaved} title="Realities and sets you saved, and your plans">
-            ★ Saved{savedItems.length ? ` · ${savedItems.length}` : ''}
-          </button>
+          {!phone && (
+            <button className={showSaved ? 'chip star on' : 'chip star'} onClick={() => { setShowAccount(false); setShowSaved((o) => !o) }} aria-expanded={showSaved} title="Realities and sets you saved, and your plans">
+              ★ Saved{savedItems.length ? ` · ${savedItems.length}` : ''}
+            </button>
+          )}
           {!phone && user && (
             <button className="chip workspace-chip" onClick={() => { setShowSaved(false); setShowAccount(false); setShowWorkspace(true) }} title="Your plans, saved realities and environments">
               ▦ Workspace
@@ -1747,12 +1739,22 @@ export default function App({ user, onSignIn }) {
               })}
             </nav>
           )}
-          <div className={phone && !moreOpen ? 'toggles folded' : 'toggles'}>
-            {phone && accountChip}
-            {phone && user && (
-              <button className="chip" onClick={() => { setMoreOpen(false); setShowWorkspace(true) }}>
-                ▦ My workspace
-              </button>
+          <div className={phone && !moreOpen ? 'toggles folded' : 'toggles'} role={phone ? 'dialog' : undefined} aria-label={phone ? 'More' : undefined}>
+            {phone && (
+              <div className="more-head">
+                <b>More</b>
+                <button className="icon" onClick={() => setMoreOpen(false)} aria-label="Close">
+                  ✕
+                </button>
+              </div>
+            )}
+            {phone && (
+              <div className="more-row">
+                {accountChip}
+                <button className={showSaved ? 'chip star on' : 'chip star'} onClick={() => { setMoreOpen(false); setShowAccount(false); setShowSaved(true) }}>
+                  ★ Saved{savedItems.length ? ` · ${savedItems.length}` : ''}
+                </button>
+              </div>
             )}
             <label className="chip select layout" title="Pick a question and the map switches to the layout that answers it">
               Asking:
@@ -2058,9 +2060,9 @@ export default function App({ user, onSignIn }) {
         onPlan={(goal) => openPlan(goal)}
         planItem={(() => {
           const it = savedFor({ kind: 'reality', id: selected })
-          return it?.checklist ? it : null
+          return plansOf(it).length ? it : null
         })()}
-        onPin={(checklist) => pinPlan({ kind: 'reality', id: selected }, checklist)}
+        onPin={(plan) => pinPlan({ kind: 'reality', id: selected }, plan)}
         onUpdateItem={updateItem}
         onWorkspace={user ? () => setShowWorkspace(true) : null}
       />
@@ -2102,6 +2104,29 @@ export default function App({ user, onSignIn }) {
           onDeleted={(id) => env?.id === id && setEnv(null)}
           onClose={() => setShowAccount(false)}
         />
+      )}
+      {phone && (
+        <nav className="tabbar" aria-label="Main">
+          {[
+            ['map', '◎', 'Map', () => { setShowVars(false); setShowDetails(false); setMoreOpen(false); setShowSaved(false) }],
+            ['inputs', '☰', 'Inputs', () => { setMoreOpen(false); setShowSaved(false); if (showVars) setShowVars(false); else openVars() }],
+            ['reality', '◆', 'Reality', () => { setMoreOpen(false); setShowSaved(false); if (showDetails) setShowDetails(false); else openDetails() }],
+            ...(user ? [['workspace', '▦', 'Workspace', () => { setMoreOpen(false); setShowSaved(false); setShowWorkspace(true) }]] : []),
+            ['more', '⋯', 'More', () => { setShowVars(false); setShowDetails(false); setShowSaved(false); setMoreOpen((o) => !o) }],
+          ].map(([id, icon, label, act]) => {
+            const go = () => {
+              if (id !== 'workspace') setShowWorkspace(false)
+              act()
+            }
+            const on = id === (showWorkspace ? 'workspace' : moreOpen ? 'more' : showVars ? 'inputs' : showDetails ? 'reality' : showSaved ? 'more' : 'map')
+            return (
+              <button key={id} className={on ? 'tab on' : 'tab'} aria-current={on ? 'page' : undefined} onClick={go}>
+                <span aria-hidden="true">{icon}</span>
+                {label}
+              </button>
+            )
+          })}
+        </nav>
       )}
       {showWorkspace && (
         <Workspace
@@ -3074,20 +3099,51 @@ function RealityPanel({ sameTraits, metric, tree, seed, nodeId, focusId, onSelec
   const [bigRun, setBigRun] = useState(false)
   useEffect(() => setBigRun(false), [nodeId, tree])
   const [kinds, setKinds] = useState(false) // the key to the five kinds of step, opened from the chip
-  // The timeline as a checklist: a draft until it's pinned, then the pinned copy.
-  const [draft, setDraft] = useState(null)
-  useEffect(() => setDraft(null), [nodeId, tree])
-  const checklist = planItem?.checklist ?? draft
+  // The timeline as a plan: a Pursuit plan (make it happen) or a Defense plan (keep it from happening).
+  // A draft until it's pinned, then the pinned copy.
+  const [drafts, setDrafts] = useState({})
+  const [planType, setPlanType] = useState(null) // the plan on show, or null for the timeline
+  useEffect(() => {
+    setDrafts({})
+    setPlanType(null)
+  }, [nodeId, tree])
+  const pinnedOf = (t) => planItem?.[PLAN_TYPES[t].field] ?? null
+  const planOf = (t) => pinnedOf(t) ?? drafts[t] ?? null
+  const checklist = planType ? planOf(planType) : null
+  const openPlanType = (t) => {
+    if (!planOf(t)) setDrafts((d) => ({ ...d, [t]: makeChecklist(tree, story.map((x) => x.id), Date.now(), t) }))
+    setPlanType(t)
+  }
+  // Bad endings are something to defend against; the rest are something to pursue.
+  const suggested = ['collapse', 'stall'].includes(n.archetype) ? 'defend' : 'pursue'
   const toggleStep = (id) => {
     const flip = (c) => ({ ...c, steps: c.steps.map((s) => (s.id === id ? { ...s, done: !s.done } : s)) })
-    if (planItem) onUpdateItem(planItem.id, { checklist: flip(planItem.checklist) })
-    else setDraft(flip)
+    if (pinnedOf(planType)) onUpdateItem(planItem.id, { [PLAN_TYPES[planType].field]: flip(pinnedOf(planType)) })
+    else setDrafts((d) => ({ ...d, [planType]: flip(d[planType]) }))
+  }
+  // Overview sees the reality, Path influences it, Build designs for it.
+  const [tab, setTab] = useState('overview')
+  // A reality is saved as itself; a branch, as the realities that grow from it.
+  const goal = n.depth === 0 ? null : isLeaf ? { kind: 'reality', id: nodeId } : { kind: 'set', ids: subtreeIds(tree, nodeId).filter((id) => !tree.nodes[id].children.length), label: `branch: ${tree.labels[n.depth]}, ${n.event.label}` }
+  const saved = goal && savedGoal(goal)
+  const [ownStep, setOwnStep] = useState('')
+  // Your own action or milestone, added to the plan on show after its last step.
+  const addOwnStep = () => {
+    const text = ownStep.trim()
+    if (!text || !checklist) return
+    const last = checklist.steps.at(-1)
+    const from = last?.by ?? new Date().toISOString().slice(0, 10)
+    const by = new Date(new Date(`${from}T00:00:00`).getTime() + 30 * 864e5).toISOString().slice(0, 10)
+    const add = (c) => ({ ...c, steps: [...c.steps, { id: `u-${Date.now().toString(36)}`, cls: 'action', verb: planType === 'defend' ? 'Prevent' : 'Do', text, event: '', when: '', from, by, done: false, mine: true }] })
+    if (pinnedOf(planType)) onUpdateItem(planItem.id, { [PLAN_TYPES[planType].field]: add(pinnedOf(planType)) })
+    else setDrafts((d) => ({ ...d, [planType]: add(d[planType]) }))
+    setOwnStep('')
   }
   const mcFrom = isLeaf ? focusId : nodeId
-  const mc = useMemo(() => simulate(tree, mcFrom, seed, bigRun ? 10000 : 2000), [tree, mcFrom, seed, bigRun])
+  const mc = useMemo(() => (isLeaf ? null : simulate(tree, mcFrom, seed, bigRun ? 10000 : 2000)), [tree, mcFrom, seed, bigRun, isLeaf])
 
   return (
-    <aside className="panel right">
+    <aside className="panel right reality">
       <div className="panel-head">
         <div className="arch" style={{ '--c': a.color }}>
           <i />
@@ -3098,21 +3154,38 @@ function RealityPanel({ sameTraits, metric, tree, seed, nodeId, focusId, onSelec
         </button>
       </div>
       <h2>{n.depth === 0 ? 'Now' : `${tree.labels[n.depth]}: ${n.event.label}`}</h2>
-      {n.cls && <ClassChip cls={n.cls} onClick={() => setKinds((k) => !k)} open={kinds} />}
+      <div className="reality-sub">
+        {n.cls && <ClassChip cls={n.cls} onClick={() => setKinds((k) => !k)} open={kinds} />}
+        <span className="muted small">{horizonLabel(tree.horizon)} horizon</span>
+        {goal && (
+          <button className={saved ? 'chip star on' : 'chip star'} onClick={() => onSave(goal)} title={saved ? 'In Saved' : 'Save to come back to'}>
+            {saved ? '★ Saved' : '☆ Save'}
+          </button>
+        )}
+      </div>
       {kinds && <ClassKey onClose={() => setKinds(false)} />}
+      {n.depth > 0 && <p className="reality-lede">{n.event.text}</p>}
+      <div className="reality-tabs" role="tablist" aria-label="About this reality">
+        {[['overview', 'Overview', 'What this reality is like'], ['path', 'Path', 'How it unfolds, and what you can change'], ['build', 'Build', 'A plan to pursue it or defend against it']].map(([id, label, hint]) => (
+          <button key={id} role="tab" aria-selected={tab === id} className={tab === id ? 'on' : ''} title={hint} onClick={() => setTab(id)}>
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {tab === 'overview' && (
+        <div className="reality-tab" role="tabpanel">
       {n.depth > 0 && (
         <p className="muted">
           This exact path: {oneIn(n.pathP)} · this step: {pct(n.stepP)} likely <InputTag tag="computed" />
         </p>
       )}
-
       {n.direction != null && tree.directions.length > 0 && (
         <p className="dir-tag" style={{ '--d': DIR_COLORS[n.direction % DIR_COLORS.length] }}>
           <i /> {tree.directions[n.direction]}
         </p>
       )}
       {n.depth === 0 && tree.directions.length > 0 && <DirectionCompare tree={tree} onSelect={onDrill} sameTraits={sameTraits} />}
-
       <div className="stats">
         <Stat label="For you" value={`${n.score.toFixed(0)} / 100`} bar={n.score} color="#ffc53d" />
         <Stat label={metric} value={`×${n.state.wealth.toFixed(1)}`} />
@@ -3126,116 +3199,9 @@ function RealityPanel({ sameTraits, metric, tree, seed, nodeId, focusId, onSelec
           ⚠ Running hot: stress {n.state.stress.toFixed(0)}, energy {n.state.energy.toFixed(0)}. Close to burnout, even though it shows as {ARCHETYPES[n.archetype].name}.
         </p>
       )}
-
-      {n.depth > 0 && (() => {
-        // A reality is saved as itself; a branch, as the realities that grow from it.
-        const goal = isLeaf ? { kind: 'reality', id: nodeId } : { kind: 'set', ids: subtreeIds(tree, nodeId).filter((id) => !tree.nodes[id].children.length), label: `branch: ${tree.labels[n.depth]}, ${n.event.label}` }
-        const on = savedGoal(goal)
-        return (
-          <div className="keep">
-            <button className={on ? 'chip star on' : 'chip star'} onClick={() => onSave(goal)} title={on ? 'In Saved' : 'Save to come back to'}>
-              {on ? '★ Saved' : isLeaf ? '☆ Save this reality' : '☆ Save this branch'}
-            </button>
-            {!phone && (
-              <button className="chip go" onClick={() => onPlan(goal)}>
-                {isLeaf ? 'Plan a path here' : 'Plan a path through here'} →
-              </button>
-            )}
-          </div>
-        )
-      })()}
-
-      <div className="actions">
-        {nodeId !== focusId && !isLeaf && (
-          <button className="primary" onClick={() => onDrill(nodeId)}>
-            Drill into this branch
-          </button>
-        )}
-        {nodeId === focusId && n.parent && (
-          <button className="primary" onClick={onUp}>
-            Up a level
-          </button>
-        )}
-        {!isLeaf && !n.forked && n.depth > 0 && (
-          <button onClick={onFork}>◆ Fork a what-if from here</button>
-        )}
-        {n.forked && (
-          <>
-            <button onClick={() => onEditFork(nodeId)}>◆ Edit this what-if</button>
-            <button className="danger" onClick={() => onRemoveFork(nodeId)}>
-              Remove what-if
-            </button>
-          </>
-        )}
-      </div>
-
-      {checklist && (
-        <section className="plan-list">
-          <div className="plan-list-head">
-            <h3>Your plan</h3>
-            <span className="muted small">
-              {progress(checklist).done} of {checklist.steps.length} done
-            </span>
-          </div>
-          <p className="muted small">Each step of this reality, as something you can do. Dates count from {planItem ? 'the day you made it' : 'today'} and follow the timeline.</p>
-          <Checklist steps={checklist.steps} onToggle={toggleStep} />
-          <div className="plan-list-actions">
-            {planItem ? (
-              <>
-                <span className="pinned">📌 Pinned to your workspace</span>
-                {onWorkspace && (
-                  <button className="link" onClick={onWorkspace}>
-                    Open workspace
-                  </button>
-                )}
-              </>
-            ) : (
-              <>
-                <button className="primary" onClick={() => onPin(checklist)}>
-                  📌 Pin to my workspace
-                </button>
-                <button className="link" onClick={() => setDraft(null)}>
-                  Back to the timeline
-                </button>
-              </>
-            )}
-          </div>
-        </section>
-      )}
-
-      {story.length > 0 && !checklist && (
-        <section>
-          <h3>How this reality unfolded</h3>
-          <ol className="story">
-            {story.map((s) => (
-              <li key={s.id}>
-                <button className="step" onClick={() => onSelect(s.id)}>
-                  <span className="when">{tree.labels[s.depth]}</span>
-                  <span className="what" style={{ color: ARCHETYPES[s.archetype].color }}>
-                    {s.event.label}
-                  </span>
-                  {s.cls && <ClassChip cls={s.cls} small />}
-                  <span className="why">{s.event.text}</span>
-                  {s.forked && <span className="trap fork">◆ What-if starts here</span>}
-                  {s.notes.map((t) => (
-                    <span className="trap" key={t.label}>
-                      ⚠ {t.label}: {t.text}
-                    </span>
-                  ))}
-                </button>
-              </li>
-            ))}
-          </ol>
-          <button className="turn-plan" onClick={() => setDraft(makeChecklist(tree, story.map((s) => s.id)))}>
-            ☑ Turn this into a plan
-          </button>
-        </section>
-      )}
-
       <blockquote>{a.reflection}</blockquote>
-
-      <section>
-        <h3>Odds at {horizonLabel(tree.horizon)}{isLeaf ? ' in this view' : ' from here'}</h3>
+      {!isLeaf && <section>
+        <h3>Odds at {horizonLabel(tree.horizon)} from here</h3>
         <p className="muted small">
           Monte Carlo: {mc.runs.toLocaleString()} simulated futures. Ranges are 90% confidence.
         </p>
@@ -3260,8 +3226,8 @@ function RealityPanel({ sameTraits, metric, tree, seed, nodeId, focusId, onSelec
             Run 10,000 for tighter ranges
           </button>
         )}
-        <h3>Most likely endings on the map ({out.count.toLocaleString()} realities)</h3>
-        <ul className="likely">
+        {!isLeaf && <h3>Most likely endings from here ({out.count.toLocaleString()} realities)</h3>}
+        {!isLeaf && <ul className="likely">
           {out.likely.map((l) => (
             <li key={l.id}>
               <button onClick={() => onSelect(l.id)}>
@@ -3270,20 +3236,172 @@ function RealityPanel({ sameTraits, metric, tree, seed, nodeId, focusId, onSelec
               </button>
             </li>
           ))}
-        </ul>
-      </section>
+        </ul>}
+      </section>}
+        </div>
+      )}
+
+      {tab === 'path' && (
+        <div className="reality-tab" role="tabpanel">
+          <p className="tab-intro muted">{story.length ? 'Each step that led here. Tap one to see it on the map, or fork a what-if to change what happens from there.' : 'Every reality starts here. Pick a branch on the map to follow it.'}</p>
+      <div className="actions">
+        {nodeId !== focusId && !isLeaf && (
+          <button className="primary" onClick={() => onDrill(nodeId)}>
+            Drill into this branch
+          </button>
+        )}
+        {nodeId === focusId && n.parent && (
+          <button className="primary" onClick={onUp}>
+            Up a level
+          </button>
+        )}
+        {!isLeaf && !n.forked && n.depth > 0 && (
+          <button onClick={() => onFork(nodeId)}>◆ Fork a what-if from here</button>
+        )}
+        {n.forked && (
+          <>
+            <button onClick={() => onEditFork(nodeId)}>◆ Edit this what-if</button>
+            <button className="danger" onClick={() => onRemoveFork(nodeId)}>
+              Remove what-if
+            </button>
+          </>
+        )}
+      </div>
+          {story.length > 0 && (
+            <section>
+            <h3>How this reality unfolded</h3>
+          <ol className="story">
+            {story.map((s) => (
+              <li key={s.id}>
+                <button className="step" onClick={() => onSelect(s.id)}>
+                  <span className="when">{tree.labels[s.depth]}</span>
+                  <span className="what" style={{ color: ARCHETYPES[s.archetype].color }}>
+                    {s.event.label}
+                  </span>
+                  {s.cls && <ClassChip cls={s.cls} small />}
+                  <span className="why">{s.event.text}</span>
+                  {s.forked && <span className="trap fork">◆ What-if starts here</span>}
+                  {s.notes.map((t) => (
+                    <span className="trap" key={t.label}>
+                      ⚠ {t.label}: {t.text}
+                    </span>
+                  ))}
+                </button>
+                {s.children.length > 0 && (
+                  <button className="step-whatif" onClick={() => (s.forked ? onEditFork(s.id) : onFork(s.id))} title="Change your inputs from this point, and see how the realities after it regrow">
+                    {s.forked ? '◆ Edit the what-if here' : '◆ What if, from here?'}
+                  </button>
+                )}
+              </li>
+            ))}
+          </ol>
+            </section>
+          )}
+        </div>
+      )}
+
+      {tab === 'build' && (
+        <div className="reality-tab" role="tabpanel">
+          {story.length === 0 ? (
+            <p className="tab-intro muted">Pick a reality on the map to build a plan for it.</p>
+          ) : !checklist ? (
+            <>
+              <h3>Shape your path</h3>
+              <p className="tab-intro muted">Turn this reality into steps you control. Outside events may not unfold as modeled, so each plan says what to do either way.</p>
+            <div className="plan-picks">
+            {[suggested, suggested === 'pursue' ? 'defend' : 'pursue'].map((t) => {
+              const pt = PLAN_TYPES[t]
+              const pinned = pinnedOf(t)
+              const p = pinned && progress(pinned)
+              return (
+                <button key={t} className={t === suggested ? `turn-plan ${t} suggested` : `turn-plan ${t}`} onClick={() => openPlanType(t)}>
+                  <b>
+                    {pt.icon} {pt.name}
+                  </b>
+                  <small>{pinned ? `Pinned · ${p.done} of ${p.total} done` : t === 'pursue' ? 'Make this reality happen' : 'Keep this reality from happening'}</small>
+                </button>
+              )
+            })}
+          </div>
+            </>
+          ) : (
+            <>
+      {checklist && (
+        <section className={`plan-list ${planType}`}>
+          <div className="plan-type-tabs" role="tablist" aria-label="Kind of plan">
+            {Object.entries(PLAN_TYPES).map(([t, pt]) => (
+              <button key={t} role="tab" aria-selected={planType === t} className={planType === t ? 'on' : ''} onClick={() => openPlanType(t)}>
+                {pt.icon} {pt.short}
+              </button>
+            ))}
+          </div>
+          <div className="plan-list-head">
+            <h3>{PLAN_TYPES[planType].name}</h3>
+            <span className="muted small">
+              {progress(checklist).done} of {checklist.steps.length} done
+            </span>
+          </div>
+          <p className="muted small">
+            {planType === 'defend'
+              ? 'How to keep this reality from happening: what to do before each step could happen, and the warning signs to watch for.'
+              : 'Each step of this reality, as something you can do.'}{' '}
+            Dates count from {pinnedOf(planType) ? 'the day you made it' : 'today'} and follow the timeline.
+          </p>
+          <Checklist steps={checklist.steps} onToggle={toggleStep} />
+          {checklist.signs?.length > 0 && (
+            <div className="signs">
+              <h4>Warning signs to watch for</h4>
+              <ul>
+                {checklist.signs.map((g) => (
+                  <li key={g.id}>
+                    <b>If:</b> {g.text}
+                    <br />
+                    <b>Then:</b> {g.response}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          <div className="plan-list-actions">
+            {pinnedOf(planType) ? (
+              <>
+                <span className="pinned">📌 Pinned to your workspace</span>
+                {onWorkspace && (
+                  <button className="link" onClick={onWorkspace}>
+                    Open workspace
+                  </button>
+                )}
+              </>
+            ) : (
+              <>
+                <button className="primary" onClick={() => onPin(checklist)}>
+                  📌 Pin to my workspace
+                </button>
+              </>
+            )}
+            <button className="link" onClick={() => setPlanType(null)}>
+              Choose another plan
+            </button>
+          </div>
+        </section>
+      )}
+              <div className="own-step">
+                <input className="text" value={ownStep} placeholder="Add your own action or milestone" aria-label="Add your own action or milestone" onChange={(e) => setOwnStep(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && addOwnStep()} />
+                <button onClick={addOwnStep} disabled={!ownStep.trim()} aria-label="Add">
+                  +
+                </button>
+              </div>
+            </>
+          )}
+          {!phone && goal && (
+            <button className="link small canvas-link" onClick={() => onPlan(goal)}>
+              Or open the full plan canvas →
+            </button>
+          )}
+        </div>
+      )}
     </aside>
   )
-}
-
-// ---------- right, in Causal web view: the selected factor ----------
-
-const FACTOR_KIND = {
-  variable: 'A variable you set',
-  event: 'An event that can happen',
-  trap: 'A delayed trap',
-  state: 'A state that events push up or down',
-  archetype: 'An outcome archetype',
 }
 
 function FactorPanel({ web, id, onSelect, onHide }) {
