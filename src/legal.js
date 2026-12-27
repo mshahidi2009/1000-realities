@@ -33,7 +33,7 @@ export const DOCS = {
       ]],
       ['6. Your content', 'You own the descriptions, names, notes and plans you enter. You give us permission to process them only as needed to provide the App to you. You may use, share and publish the scenarios you create and screenshots of them, including at work, as long as you don\'t present the App itself as yours. You are responsible for having the right to enter what you enter.'],
       ['7. Feedback', 'If you send us ideas or suggestions, we may use them without restriction and without owing you anything.'],
-      ['8. AI features', 'If you choose "Read my scenario", your description is sent to Anthropic, whose AI model reads it. AI results can be wrong or incomplete. Check them before you rely on them.'],
+      ['8. AI features', 'If you choose "Read my scenario" and give permission, your scenario\'s name and description are sent to Anthropic, whose AI model reads it. AI results can be wrong or incomplete. Check them before you rely on them.'],
       ['9. Not professional advice', 'The App is a tool for exploration and entertainment. Its realities, probabilities and plans are simulations, not predictions. Nothing in it is financial, legal, medical, psychological or other professional advice. Decisions you make are your own, and you should consult a qualified professional about important ones.'],
       ['10. Paid features', 'If we offer paid features, we will show the price and terms before you buy. Purchases made through an app store are billed by that store, and its payment, renewal, cancellation and refund rules apply.'],
       ['11. Ending this agreement', 'You can stop using the App and delete your account at any time. We may suspend or end your access if you break this agreement, if the law requires it, or if we stop offering the App. Sections 4, 5, 7, 9 and 12 to 16 continue after it ends.'],
@@ -59,7 +59,7 @@ export const DOCS = {
     intro: `Questions, problems or ideas: email ${CONTACT} and tell us what you were doing, what you expected and what happened. A screenshot helps.`,
     sections: [
       ['Signing in', [
-        'Enter your email, and we send you a 6-digit code and a sign-in link. Use either one, once. There is no password.',
+        'Enter your email, and we send you a one-time code and a sign-in link. Use either one, once. There is no password.',
         'No email? Check your spam folder, wait a minute and ask for a new code. Codes expire after a short time.',
         'The link opens the website. In the iPhone app, type the code instead.',
       ]],
@@ -77,13 +77,13 @@ export const DOCS = {
       ['1. The short version', [
         'We collect your email address so you can sign in.',
         'Your scenarios, saved realities and plans are saved to your account, so you can open them on any device.',
-        'If you press "Read my scenario", your description is sent to Anthropic\'s AI to be read.',
+        'If you press "Read my scenario" and give permission, your scenario\'s name and description are sent to Anthropic\'s AI to be read.',
         'We don\'t sell your data, show ads or track you across other apps and websites.',
       ]],
       ['2. What we collect', [
         'Account details: your email address, when you signed up and last signed in, and which version of our agreements you accepted and when.',
         'What you create: your environments, including scenario names and descriptions, variables, settings, saved realities, notes and plans.',
-        'Descriptions you send for an AI reading: only when you press "Read my scenario".',
+        'Scenario names and descriptions you send for an AI reading: only when you press "Read my scenario" and give permission.',
         'Technical data: your IP address, browser type and request times, recorded by our hosting and sign-in providers to run and protect the service. We also use your IP address to limit the number of daily AI readings.',
       ]],
       ['3. What is kept on your device', 'Your browser\'s storage holds a copy of what you\'re working on, past AI readings, display settings and the data that keeps you signed in. This copy stays after you sign out, so anyone who uses the same browser profile may be able to see it. Clearing your browser\'s data removes it.'],
@@ -91,7 +91,7 @@ export const DOCS = {
       ['5. Who processes it for us', 'We share data only with the companies that help us run the App, and only for that purpose:', [
         'Supabase: accounts, sign-in and the database that holds your environments (hosted in the United States).',
         'Vercel: website hosting.',
-        'Anthropic: reads the description you send with "Read my scenario". Your email address is not included.',
+        'Anthropic: reads the scenario name and description you send with "Read my scenario". Your email address is not included.',
         'An email delivery provider: sends your sign-in codes and links.',
       ], 'We may also disclose data if the law requires it, to protect people\'s rights or safety, or as part of a sale or merger of the business, in which case this policy continues to protect it.'],
       ['6. AI readings', 'The first time you press "Read my scenario", the App asks your permission before sending anything. With your permission, it sends the scenario name and description to Anthropic. You can withdraw permission at any time in the account panel (Stop sending descriptions to Claude), and you can use the rest of the App without it. Please leave out names, health details and anything else you would not want to share. Our server may hold a recent reading in temporary memory so that the same text isn\'t read twice. Anthropic handles the text under its own commercial terms and retention periods.'],

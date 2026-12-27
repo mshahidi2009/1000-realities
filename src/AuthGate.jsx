@@ -1,6 +1,7 @@
 import { Suspense, lazy, useEffect, useRef, useState } from 'react'
 import { checkCode, hasAgreed, linkResult, recordAgreement, sendCode, signOut } from './auth.js'
 import { supabase } from './cloud.js'
+import { setConsentUser } from './consent.js'
 import { LegalDialog } from './Legal.jsx'
 import './auth.css'
 
@@ -252,6 +253,7 @@ export default function AuthGate() {
 
   useEffect(() => {
     if (!user) return
+    setConsentUser(user.id)
     let live = true
     const set = (is) => live && setAnswer({ id: user.id, is })
     set('checking')
