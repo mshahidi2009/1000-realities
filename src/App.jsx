@@ -87,7 +87,7 @@ import { emptyPlan, findItem, loadSavedItems, withKeys, makeItem, settingsKey, s
 import SavedPanel from './SavedPanel.jsx'
 import PlanCanvas from './PlanCanvas.jsx'
 import Workspace, { Checklist } from './Workspace.jsx'
-import { makeChecklist, progress } from './checklist.js'
+import { makeChecklist, progress, PLAN_TYPES, plansOf } from './checklist.js'
 
 const STORAGE_KEY = '1000-realities:v1'
 const LAYOUT_KEY = '1000-realities:layout:v1'
@@ -496,7 +496,7 @@ export default function App() {
     }
   }
   const savedFor = (goal) => findItem(savedItems, goal, currentKey)
-  const hasPlan = (it) => it?.checklist || (it?.plan && (Object.values(it.plan.steps).some((x) => x.action || x.by) || it.plan.checkpoints.length || Object.values(it.plan.risks).some(Boolean) || it.plan.notes || Object.keys(it.plan.levers).length))
+  const hasPlan = (it) => plansOf(it).length > 0 || (it?.plan && (Object.values(it.plan.steps).some((x) => x.action || x.by) || it.plan.checkpoints.length || Object.values(it.plan.risks).some(Boolean) || it.plan.notes || Object.keys(it.plan.levers).length))
   const saveGoal = (goal, plan = null) => {
     const it = { ...makeItem({ goal, settings, title: goalTitle(goal), summary: summarize(goal) }), plan }
     setSavedItems((list) => [it, ...list])
@@ -513,11 +513,12 @@ export default function App() {
   const removeItem = (id) => setSavedItems((list) => list.filter((x) => x.id !== id))
   // Pin a reality's checklist to the account: it joins Saved (or the star already there) and shows in the workspace.
   // Signed in with nothing open from the account, the map is saved as a new environment so the plan reaches the workspace.
-  const pinPlan = (goal, checklist) => {
+  const pinPlan = (goal, plan) => {
+    const field = PLAN_TYPES[plan.type ?? 'pursue'].field
     const it = savedFor(goal)
     const next = it
-      ? savedItems.map((x) => (x.id === it.id ? { ...x, checklist, pinned: true, updated: Date.now() } : x))
-      : [{ ...makeItem({ goal, settings, title: goalTitle(goal), summary: summarize(goal) }), checklist, pinned: true }, ...savedItems]
+      ? savedItems.map((x) => (x.id === it.id ? { ...x, [field]: plan, pinned: true, updated: Date.now() } : x))
+      : [{ ...makeItem({ goal, settings, title: goalTitle(goal), summary: summarize(goal) }), [field]: plan, pinned: true }, ...savedItems]
     setSavedItems(next)
     if (user && !env) saveNewEnv(scenario.name || 'My environment', next)
   }
@@ -2043,9 +2044,9 @@ export default function App() {
         onPlan={(goal) => openPlan(goal)}
         planItem={(() => {
           const it = savedFor({ kind: 'reality', id: selected })
-          return it?.checklist ? it : null
+          return plansOf(it).length ? it : null
         })()}
-        onPin={(checklist) => pinPlan({ kind: 'reality', id: selected }, checklist)}
+        onPin={(plan) => pinPlan({ kind: 'reality', id: selected }, plan)}
         onUpdateItem={updateItem}
         onWorkspace={user ? () => setShowWorkspace(true) : null}
       />
@@ -3065,14 +3066,27 @@ function RealityPanel({ sameTraits, metric, tree, seed, nodeId, focusId, onSelec
   const [bigRun, setBigRun] = useState(false)
   useEffect(() => setBigRun(false), [nodeId, tree])
   const [kinds, setKinds] = useState(false) // the key to the five kinds of step, opened from the chip
-  // The timeline as a checklist: a draft until it's pinned, then the pinned copy.
-  const [draft, setDraft] = useState(null)
-  useEffect(() => setDraft(null), [nodeId, tree])
-  const checklist = planItem?.checklist ?? draft
+  // The timeline as a plan: a Pursuit plan (make it happen) or a Defense plan (keep it from happening).
+  // A draft until it's pinned, then the pinned copy.
+  const [drafts, setDrafts] = useState({})
+  const [planType, setPlanType] = useState(null) // the plan on show, or null for the timeline
+  useEffect(() => {
+    setDrafts({})
+    setPlanType(null)
+  }, [nodeId, tree])
+  const pinnedOf = (t) => planItem?.[PLAN_TYPES[t].field] ?? null
+  const planOf = (t) => pinnedOf(t) ?? drafts[t] ?? null
+  const checklist = planType ? planOf(planType) : null
+  const openPlanType = (t) => {
+    if (!planOf(t)) setDrafts((d) => ({ ...d, [t]: makeChecklist(tree, story.map((x) => x.id), Date.now(), t) }))
+    setPlanType(t)
+  }
+  // Bad endings are something to defend against; the rest are something to pursue.
+  const suggested = ['collapse', 'stall'].includes(n.archetype) ? 'defend' : 'pursue'
   const toggleStep = (id) => {
     const flip = (c) => ({ ...c, steps: c.steps.map((s) => (s.id === id ? { ...s, done: !s.done } : s)) })
-    if (planItem) onUpdateItem(planItem.id, { checklist: flip(planItem.checklist) })
-    else setDraft(flip)
+    if (pinnedOf(planType)) onUpdateItem(planItem.id, { [PLAN_TYPES[planType].field]: flip(pinnedOf(planType)) })
+    else setDrafts((d) => ({ ...d, [planType]: flip(d[planType]) }))
   }
   const mcFrom = isLeaf ? focusId : nodeId
   const mc = useMemo(() => simulate(tree, mcFrom, seed, bigRun ? 10000 : 2000), [tree, mcFrom, seed, bigRun])
@@ -3161,17 +3175,43 @@ function RealityPanel({ sameTraits, metric, tree, seed, nodeId, focusId, onSelec
       </div>
 
       {checklist && (
-        <section className="plan-list">
+        <section className={`plan-list ${planType}`}>
+          <div className="plan-type-tabs" role="tablist" aria-label="Kind of plan">
+            {Object.entries(PLAN_TYPES).map(([t, pt]) => (
+              <button key={t} role="tab" aria-selected={planType === t} className={planType === t ? 'on' : ''} onClick={() => openPlanType(t)}>
+                {pt.icon} {pt.short}
+              </button>
+            ))}
+          </div>
           <div className="plan-list-head">
-            <h3>Your plan</h3>
+            <h3>{PLAN_TYPES[planType].name}</h3>
             <span className="muted small">
               {progress(checklist).done} of {checklist.steps.length} done
             </span>
           </div>
-          <p className="muted small">Each step of this reality, as something you can do. Dates count from {planItem ? 'the day you made it' : 'today'} and follow the timeline.</p>
+          <p className="muted small">
+            {planType === 'defend'
+              ? 'How to keep this reality from happening: what to do before each step could happen, and the warning signs to watch for.'
+              : 'Each step of this reality, as something you can do.'}{' '}
+            Dates count from {pinnedOf(planType) ? 'the day you made it' : 'today'} and follow the timeline.
+          </p>
           <Checklist steps={checklist.steps} onToggle={toggleStep} />
+          {checklist.signs?.length > 0 && (
+            <div className="signs">
+              <h4>Warning signs to watch for</h4>
+              <ul>
+                {checklist.signs.map((g) => (
+                  <li key={g.id}>
+                    <b>If:</b> {g.text}
+                    <br />
+                    <b>Then:</b> {g.response}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           <div className="plan-list-actions">
-            {planItem ? (
+            {pinnedOf(planType) ? (
               <>
                 <span className="pinned">📌 Pinned to your workspace</span>
                 {onWorkspace && (
@@ -3185,11 +3225,11 @@ function RealityPanel({ sameTraits, metric, tree, seed, nodeId, focusId, onSelec
                 <button className="primary" onClick={() => onPin(checklist)}>
                   📌 Pin to my workspace
                 </button>
-                <button className="link" onClick={() => setDraft(null)}>
-                  Back to the timeline
-                </button>
               </>
             )}
+            <button className="link" onClick={() => setPlanType(null)}>
+              Back to the timeline
+            </button>
           </div>
         </section>
       )}
@@ -3217,9 +3257,22 @@ function RealityPanel({ sameTraits, metric, tree, seed, nodeId, focusId, onSelec
               </li>
             ))}
           </ol>
-          <button className="turn-plan" onClick={() => setDraft(makeChecklist(tree, story.map((s) => s.id)))}>
-            ☑ Turn this into a plan
-          </button>
+          <div className="plan-picks">
+            <span className="muted small">Turn this into a plan</span>
+            {[suggested, suggested === 'pursue' ? 'defend' : 'pursue'].map((t) => {
+              const pt = PLAN_TYPES[t]
+              const pinned = pinnedOf(t)
+              const p = pinned && progress(pinned)
+              return (
+                <button key={t} className={t === suggested ? `turn-plan ${t} suggested` : `turn-plan ${t}`} onClick={() => openPlanType(t)}>
+                  <b>
+                    {pt.icon} {pt.name}
+                  </b>
+                  <small>{pinned ? `Pinned · ${p.done} of ${p.total} done` : t === 'pursue' ? 'Make this reality happen' : 'Keep this reality from happening'}</small>
+                </button>
+              )
+            })}
+          </div>
         </section>
       )}
 

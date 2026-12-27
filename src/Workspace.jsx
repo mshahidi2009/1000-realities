@@ -5,7 +5,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ARCHETYPES, NODE_CLASSES } from './engine.js'
 import { listWorkspace, updateEnvironment } from './cloud.js'
-import { progress, shortDate } from './checklist.js'
+import { progress, shortDate, PLAN_TYPES, plansOf, attention, health, HEALTH, dueState, daysAgo, toCalendar } from './checklist.js'
 import { withKeys } from './saved.js'
 
 const PAGES = [
@@ -30,9 +30,13 @@ export default function Workspace({ phone, env, liveSaved, user, onClose, onOpen
   // The environment on the map is fresher than the account copy, so its items come from the map.
   const envs = useMemo(() => (rows ?? []).map((r) => (r.id === env?.id ? { ...r, saved: liveSaved } : r)), [rows, env?.id, liveSaved])
   const all = envs.flatMap((e) => (Array.isArray(e.saved) ? e.saved : []).map((it) => ({ it, env: e })))
-  const plans = all.filter((x) => x.it.checklist).sort((a, b) => b.it.updated - a.it.updated)
-  const saved = all.filter((x) => !x.it.checklist).sort((a, b) => b.it.updated - a.it.updated)
-  const open = planRef && plans.find((x) => x.env.id === planRef.envId && x.it.id === planRef.itemId)
+  // One entry per plan: an item can hold a Pursuit plan and a Defense plan.
+  const plans = all.flatMap((x) => plansOf(x.it).map((pl) => ({ ...x, ...pl }))).sort((a, b) => b.it.updated - a.it.updated)
+  const saved = all.filter((x) => !plansOf(x.it).length).sort((a, b) => b.it.updated - a.it.updated)
+  const open = planRef && plans.find((x) => x.env.id === planRef.envId && x.it.id === planRef.itemId && x.type === planRef.type)
+  const openPlan = (x) => setPlanRef({ envId: x.env.id, itemId: x.it.id, type: x.type })
+  // Everything that needs you now, across every plan.
+  const alerts = plans.flatMap((x) => attention(x.plan).map((a) => ({ ...a, x })))
 
   const update = (envId, itemId, patch) => {
     if (envId === env?.id) return onUpdateItem(itemId, patch)
@@ -42,10 +46,11 @@ export default function Workspace({ phone, env, liveSaved, user, onClose, onOpen
     setRows((rs) => rs.map((r) => (r.id === envId ? { ...r, saved: next } : r)))
     updateEnvironment(envId, { saved: next }).catch(() => setFailed(true))
   }
+  const setPlan = (x, fn) => update(x.env.id, x.it.id, { [x.field]: fn(x.plan) })
   const toggleStep = (x, stepId) =>
-    update(x.env.id, x.it.id, { checklist: { ...x.it.checklist, steps: x.it.checklist.steps.map((s) => (s.id === stepId ? { ...s, done: !s.done } : s)) } })
+    setPlan(x, (pl) => ({ ...pl, steps: pl.steps.map((s) => (s.id === stepId ? { ...s, done: !s.done, doneAt: s.done ? null : Date.now() } : s)) }))
   const unpin = (x) => {
-    update(x.env.id, x.it.id, { checklist: null, pinned: false })
+    update(x.env.id, x.it.id, { [x.field]: null, pinned: plansOf(x.it).length > 1 })
     setPlanRef(null)
   }
   const go = (p) => {
@@ -64,18 +69,18 @@ export default function Workspace({ phone, env, liveSaved, user, onClose, onOpen
   ) : open ? (
     <PlanPage
       x={open}
+      phone={phone}
       onToggle={(id) => toggleStep(open, id)}
+      onPlan={(fn) => setPlan(open, fn)}
       onMap={() => onOpenItem(open.env.id, open.it)}
       onUnpin={() => unpin(open)}
       onRename={(title) => update(open.env.id, open.it.id, { title })}
-      onSteps={(steps) => update(open.env.id, open.it.id, { checklist: { ...open.it.checklist, steps, edited: true } })}
-      onNotes={(notes) => update(open.env.id, open.it.id, { checklist: { ...open.it.checklist, notes } })}
     />
   ) : (
     <>
       {page === 'overview' && (
         <>
-          <Head eyebrow="My workspace" title="Overview" text="Everything you keep in your account. Pick up a plan, revisit a reality you saved, or go back to modeling." />
+          <Head eyebrow="My workspace" title="Overview" text="Everything you keep in your account. Act on a plan, revisit a reality you saved, or go back to modeling." />
           <section className="ws-card ws-session">
             <div>
               <span className="ws-eyebrow">Modeling session</span>
@@ -86,8 +91,24 @@ export default function Workspace({ phone, env, liveSaved, user, onClose, onOpen
               ← Back to the map
             </button>
           </section>
+          {alerts.length > 0 && (
+            <Section title="Needs your attention" count={alerts.length}>
+              <ul className="ws-alerts">
+                {alerts.slice(0, 8).map((a, i) => (
+                  <li key={i} className={`ws-alert ${a.kind}`}>
+                    <span className="ws-alert-kind">{a.kind === 'overdue' ? 'Overdue' : a.kind === 'sign' ? 'Warning sign seen' : 'Check-in due'}</span>
+                    <span className="ws-alert-text">{a.kind === 'sign' ? `Do now: ${a.text}` : a.kind === 'overdue' ? `${a.text} (was due ${shortDate(a.step.by)})` : a.text}</span>
+                    <span className="muted small">
+                      {PLAN_TYPES[a.x.type].icon} {a.x.it.title}
+                    </span>
+                    <button onClick={() => openPlan(a.x)}>Open plan</button>
+                  </li>
+                ))}
+              </ul>
+            </Section>
+          )}
           <Section title="Plans in progress" count={plans.length} more={plans.length > 3 && (() => go('plans'))}>
-            {plans.length ? <div className="ws-grid">{plans.slice(0, 3).map((x) => <PlanCard key={x.it.id} x={x} onOpen={() => setPlanRef({ envId: x.env.id, itemId: x.it.id })} />)}</div> : <Empty text='No plans yet. Open a reality on the map, press "Turn this into a plan" under its timeline, then pin it here.' />}
+            {plans.length ? <div className="ws-grid">{plans.slice(0, 3).map((x) => <PlanCard key={x.it.id + x.type} x={x} onOpen={() => openPlan(x)} />)}</div> : <Empty text='No plans yet. Open a reality on the map, pick a Pursuit or Defense plan under its timeline, then pin it here.' />}
           </Section>
           <Section title="Saved realities" count={saved.length} more={saved.length > 3 && (() => go('saved'))}>
             {saved.length ? <div className="ws-grid">{saved.slice(0, 3).map((x) => <SavedCard key={x.it.id} x={x} onOpen={() => onOpenItem(x.env.id, x.it)} />)}</div> : <Empty text="Nothing saved yet. Star a reality in its details to keep it here." />}
@@ -99,8 +120,15 @@ export default function Workspace({ phone, env, liveSaved, user, onClose, onOpen
       )}
       {page === 'plans' && (
         <>
-          <Head eyebrow="My workspace" title="Plans" text="Checklists made from realities. Tick off steps as you go; each one keeps the dates it was planned with." />
-          {plans.length ? <div className="ws-grid">{plans.map((x) => <PlanCard key={x.it.id} x={x} onOpen={() => setPlanRef({ envId: x.env.id, itemId: x.it.id })} />)}</div> : <Empty text='No plans yet. Open a reality on the map, press "Turn this into a plan" under its timeline, then pin it here.' />}
+          <Head eyebrow="My workspace" title="Plans" text="Pursuit plans make a reality happen; Defense plans keep one from happening. Track each one with its steps, check-ins and warning signs." />
+          {Object.entries(PLAN_TYPES).map(([t, pt]) => {
+            const list = plans.filter((x) => x.type === t)
+            return (
+              <Section key={t} title={`${pt.icon} ${pt.name}s`} count={list.length}>
+                {list.length ? <div className="ws-grid">{list.map((x) => <PlanCard key={x.it.id + x.type} x={x} onOpen={() => openPlan(x)} />)}</div> : <Empty text={t === 'pursue' ? 'No Pursuit plans yet. Open a reality you want, and pick "Pursuit plan" under its timeline.' : 'No Defense plans yet. Open a reality you want to avoid, and pick "Defense plan" under its timeline.'} />}
+              </Section>
+            )
+          })}
         </>
       )}
       {page === 'saved' && (
@@ -209,19 +237,27 @@ const Ending = ({ ending }) => {
 }
 
 function PlanCard({ x, onOpen }) {
-  const p = progress(x.it.checklist)
+  const p = progress(x.plan)
+  const h = health(x.plan)
+  const late = x.plan.steps.filter((st) => dueState(st) === 'overdue').length
+  const seen = (x.plan.signs ?? []).filter((g) => g.seen && !g.handled).length
   return (
-    <article className="ws-card plan">
+    <article className={`ws-card plan ${x.type}`}>
       <div className="ws-card-top">
-        <Ending ending={x.it.summary?.ending} />
-        <span className="muted small">{x.env.name}</span>
+        <span className={`ws-type ${x.type}`}>
+          {PLAN_TYPES[x.type].icon} {PLAN_TYPES[x.type].short}
+        </span>
+        {h ? <Health mood={h} /> : <span className="muted small">{x.env.name}</span>}
       </div>
       <h3>{x.it.title}</h3>
+      <Ending ending={x.it.summary?.ending} />
       <div className="ws-progress" aria-label={`${p.done} of ${p.total} steps done`}>
         <i style={{ width: `${p.total ? (p.done / p.total) * 100 : 0}%` }} />
       </div>
       <p className="small">
         <b>{p.done === p.total ? 'All steps done' : `${p.done} of ${p.total} done`}</b>
+        {late > 0 && <span className="ws-late"> · {late} overdue</span>}
+        {seen > 0 && <span className="ws-late"> · {seen} warning sign{seen === 1 ? '' : 's'} seen</span>}
         {p.next && <span className="muted"> · next: {p.next.text.split(',')[0]} · due {shortDate(p.next.by)}</span>}
       </p>
       <button className="primary" onClick={onOpen}>
@@ -230,6 +266,12 @@ function PlanCard({ x, onOpen }) {
     </article>
   )
 }
+
+const Health = ({ mood }) => (
+  <span className="ws-health" style={{ '--c': HEALTH[mood].color }}>
+    <i /> {HEALTH[mood].name}
+  </span>
+)
 
 function SavedCard({ x, onOpen }) {
   const s = x.it.summary ?? {}
@@ -251,7 +293,7 @@ function SavedCard({ x, onOpen }) {
 
 function EnvCard({ e, current, onOpen }) {
   const items = Array.isArray(e.saved) ? e.saved : []
-  const nPlans = items.filter((x) => x.checklist).length
+  const nPlans = items.reduce((a, x) => a + plansOf(x).length, 0)
   return (
     <article className={current ? 'ws-card env current' : 'ws-card env'}>
       <div className="ws-card-top">
@@ -260,7 +302,7 @@ function EnvCard({ e, current, onOpen }) {
       </div>
       <h3>{e.name}</h3>
       <p className="small muted">
-        {plural(nPlans, 'plan')} · {plural(items.length - nPlans, 'saved reality', 'saved realities')} · updated {when(e.updated_at)}
+        {plural(nPlans, 'plan')} · {plural(items.filter((x) => !plansOf(x).length).length, 'saved reality', 'saved realities')} · updated {when(e.updated_at)}
       </p>
       <button className={current ? 'primary' : ''} onClick={onOpen}>
         {current ? 'Back to the map' : 'Open on the map'}
@@ -287,10 +329,14 @@ const addDays = (iso, days) => {
   return d.toISOString().slice(0, 10)
 }
 
-function PlanPage({ x, onToggle, onMap, onUnpin, onRename, onSteps, onNotes }) {
-  const p = progress(x.it.checklist)
+function PlanPage({ x, phone, onToggle, onPlan, onMap, onUnpin, onRename }) {
+  const plan = x.plan
+  const pt = PLAN_TYPES[x.type]
+  const p = progress(plan)
+  const h = health(plan)
   const [editing, setEditing] = useState(false)
-  const steps = x.it.checklist.steps
+  const steps = plan.steps
+  const onSteps = (next) => onPlan((pl) => ({ ...pl, steps: next, edited: true }))
   const edit = (id, patch) => onSteps(steps.map((s) => (s.id === id ? { ...s, ...patch } : s)))
   const move = (i, d) => {
     const next = [...steps]
@@ -301,21 +347,49 @@ function PlanPage({ x, onToggle, onMap, onUnpin, onRename, onSteps, onNotes }) {
   const add = () => {
     const last = steps.at(-1)
     const from = last?.by ?? new Date().toISOString().slice(0, 10)
-    onSteps([...steps, { id: `u-${Date.now().toString(36)}`, cls: 'action', verb: 'Do', text: '', event: '', when: '', from, by: addDays(from, 30), done: false, mine: true }])
+    onSteps([...steps, { id: `u-${Date.now().toString(36)}`, cls: 'action', verb: x.type === 'defend' ? 'Prevent' : 'Do', text: '', event: '', when: '', from, by: addDays(from, 30), done: false, mine: true }])
+  }
+  const doing = (id) => onSteps(steps.map((s) => (s.id === id ? { ...s, doing: !s.doing } : s)))
+  const sign = (id, patch) => onPlan((pl) => ({ ...pl, signs: pl.signs.map((g) => (g.id === id ? { ...g, ...patch } : g)) }))
+  const addSign = () => onPlan((pl) => ({ ...pl, signs: [...(pl.signs ?? []), { id: `sg-u${Date.now().toString(36)}`, text: '', response: '', event: '', seen: null, mine: true }] }))
+  const removeSign = (id) => onPlan((pl) => ({ ...pl, signs: pl.signs.filter((g) => g.id !== id) }))
+  const checkIn = (c) => onPlan((pl) => ({ ...pl, checkins: [...(pl.checkins ?? []), { ...c, at: Date.now() }] }))
+  const next = p.next
+  // The next action already says when it's overdue.
+  const alerts = attention(plan).filter((a) => !(a.kind === 'overdue' && a.step.id === next?.id))
+  const calendar = () => {
+    const blob = new Blob([toCalendar(x.it.title, plan)], { type: 'text/calendar' })
+    const a = document.createElement('a')
+    a.href = URL.createObjectURL(blob)
+    a.download = `${x.it.title.replace(/[^\w\s-]/g, '').trim().slice(0, 40) || 'plan'}.ics`
+    a.click()
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000)
   }
   return (
-    <>
+    <div className="ws-plan">
       <div className="ws-title">
         <div className="ws-title-main">
-          <span className="ws-eyebrow">Plan · {x.env.name}</span>
+          <span className={`ws-eyebrow ${x.type}`}>
+            {pt.icon} {pt.name} · {x.env.name}
+          </span>
           <AutoText className="ws-rename" value={x.it.title} label="Plan name" onChange={onRename} />
           <p className="muted">
-            <Ending ending={x.it.summary?.ending} /> · made {shortDate(x.it.checklist.made)} · {p.done} of {p.total} done
+            {x.type === 'defend' ? 'Keeping this from happening: ' : 'Making this happen: '}
+            <Ending ending={x.it.summary?.ending} /> · made {shortDate(plan.made)} · {p.done} of {p.total} done
+            {h && (
+              <>
+                {' · '}
+                <Health mood={h} />
+              </>
+            )}
           </p>
         </div>
         <div className="ws-actions">
           <button className={editing ? 'primary' : ''} onClick={() => setEditing((e) => !e)}>
             {editing ? 'Done editing' : '✎ Edit plan'}
+          </button>
+          <button onClick={calendar} title="Download the due dates for Apple Calendar, Google Calendar or Outlook">
+            📅 Add to calendar
           </button>
           <button onClick={onMap}>See it on the map</button>
           <button className="link small" onClick={onUnpin}>
@@ -326,6 +400,44 @@ function PlanPage({ x, onToggle, onMap, onUnpin, onRename, onSteps, onNotes }) {
       <div className="ws-progress big">
         <i style={{ width: `${p.total ? (p.done / p.total) * 100 : 0}%` }} />
       </div>
+
+      <div className="ws-track">
+        <section className="ws-next">
+          <span className="ws-eyebrow">Next action</span>
+          {next ? (
+            <>
+              <p className="ws-next-text">{next.text || 'Untitled step'}</p>
+              <p className="small muted">
+                Due {shortDate(next.by)}
+                {dueState(next) === 'overdue' && <span className="ws-late"> · overdue</span>}
+                {dueState(next) === 'soon' && <span className="ws-soon"> · due this week</span>}
+                {next.doing && ' · in progress'}
+              </p>
+              <div className="ws-next-actions">
+                <button className="primary" onClick={() => onToggle(next.id)}>
+                  ✓ Mark done
+                </button>
+                {!next.doing && <button onClick={() => doing(next.id)}>Start it</button>}
+              </div>
+            </>
+          ) : (
+            <p className="ws-next-text">Every step is done. Check in to record how it turned out.</p>
+          )}
+          {alerts.length > 0 && (
+            <ul className="ws-alerts compact">
+              {alerts.map((a, i) => (
+                <li key={i} className={`ws-alert ${a.kind}`}>
+                  <span className="ws-alert-kind">{a.kind === 'overdue' ? 'Overdue' : a.kind === 'sign' ? 'Warning sign seen' : 'Check-in due'}</span>
+                  <span className="ws-alert-text">{a.kind === 'sign' ? `Do now: ${a.text}` : a.text}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+        <CheckIn plan={plan} onCheckIn={checkIn} />
+      </div>
+
+      <h2 className="ws-h2">Steps</h2>
       {editing ? (
         <ol className="checklist editing">
           {steps.map((s, i) => (
@@ -362,22 +474,134 @@ function PlanPage({ x, onToggle, onMap, onUnpin, onRename, onSteps, onNotes }) {
           </li>
         </ol>
       ) : (
-        <Checklist steps={steps} onToggle={onToggle} />
+        <Checklist steps={steps} onToggle={onToggle} onDoing={doing} />
       )}
+
+      {(x.type === 'defend' || plan.signs?.length > 0) && (
+        <section className="ws-signs">
+          <h2 className="ws-h2">Warning signs</h2>
+          <p className="muted small">Watch for these. When one shows up, mark it seen: its response goes to the top of this plan until you've handled it.</p>
+          <ul>
+            {(plan.signs ?? []).map((g) => (
+              <li key={g.id} className={g.seen && !g.handled ? 'seen' : g.handled ? 'handled' : ''}>
+                {editing ? (
+                  <div className="sign-edit">
+                    <label>
+                      If
+                      <AutoText className="step-text" value={g.text} label="Warning sign" placeholder="What would you notice?" onChange={(text) => sign(g.id, { text })} />
+                    </label>
+                    <label>
+                      Then
+                      <AutoText className="step-text" value={g.response} label="Response" placeholder="What will you do?" onChange={(response) => sign(g.id, { response })} />
+                    </label>
+                    <button className="link small danger" onClick={() => removeSign(g.id)}>
+                      Remove
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <p>
+                      <b>If:</b> {g.text || 'Untitled sign'}
+                    </p>
+                    <p>
+                      <b>Then:</b> {g.response}
+                    </p>
+                    <div className="sign-actions">
+                      {!g.seen && <button onClick={() => sign(g.id, { seen: Date.now(), handled: null })}>👁 I've seen this</button>}
+                      {g.seen && !g.handled && (
+                        <>
+                          <span className="ws-late small">Seen {shortDate(new Date(g.seen).toISOString().slice(0, 10))}</span>
+                          <button className="primary" onClick={() => sign(g.id, { handled: Date.now() })}>
+                            ✓ Handled
+                          </button>
+                        </>
+                      )}
+                      {g.handled && (
+                        <>
+                          <span className="small muted">Handled {shortDate(new Date(g.handled).toISOString().slice(0, 10))}</span>
+                          <button className="link small" onClick={() => sign(g.id, { seen: null, handled: null })}>
+                            Watch again
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </>
+                )}
+              </li>
+            ))}
+          </ul>
+          {editing && (
+            <button className="add-step" onClick={addSign}>
+              + Add a warning sign
+            </button>
+          )}
+        </section>
+      )}
+
+      {plan.checkins?.length > 0 && (
+        <section className="ws-log">
+          <h2 className="ws-h2">Check-ins</h2>
+          <ol>
+            {[...plan.checkins].reverse().map((c) => (
+              <li key={c.at}>
+                <Health mood={c.mood} />
+                <span className="muted small">{new Date(c.at).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}</span>
+                {c.note && <p>{c.note}</p>}
+              </li>
+            ))}
+          </ol>
+        </section>
+      )}
+
       <section className="ws-notes">
         <h2>Notes</h2>
-        <AutoText className="ws-notes-box" value={x.it.checklist.notes ?? ''} label="Notes" placeholder="Anything to remember: who to call, what you learned, what changed." onChange={onNotes} />
+        <AutoText className="ws-notes-box" value={plan.notes ?? ''} label="Notes" placeholder="Anything to remember: who to call, what you learned, what changed." onChange={(notes) => onPlan((pl) => ({ ...pl, notes }))} />
       </section>
-    </>
+    </div>
+  )
+}
+
+// A quick check-in: how it's going and one line on why. The latest one sets the plan's health.
+function CheckIn({ plan, onCheckIn }) {
+  const [mood, setMood] = useState(null)
+  const [note, setNote] = useState('')
+  const last = plan.checkins?.at(-1)
+  return (
+    <section className="ws-checkin">
+      <span className="ws-eyebrow">Check in</span>
+      <p className="small muted">{last ? `Last check-in ${daysAgo(last.at) === 0 ? 'today' : `${daysAgo(last.at)} days ago`}.` : 'No check-ins yet.'} How is it going?</p>
+      <div className="ws-moods" role="group" aria-label="How it's going">
+        {Object.entries(HEALTH).map(([k, v]) => (
+          <button key={k} className={mood === k ? 'on' : ''} style={{ '--c': v.color }} onClick={() => setMood(k)} aria-pressed={mood === k}>
+            {v.name}
+          </button>
+        ))}
+      </div>
+      {mood && (
+        <>
+          <AutoText className="step-text" value={note} label="Check-in note" placeholder="One line: what happened, what changes" onChange={setNote} />
+          <button
+            className="primary"
+            onClick={() => {
+              onCheckIn({ mood, note: note.trim() })
+              setMood(null)
+              setNote('')
+            }}
+          >
+            Save check-in
+          </button>
+        </>
+      )}
+    </section>
   )
 }
 
 // The numbered checklist, shared by the reality panel and the workspace.
-export function Checklist({ steps, onToggle }) {
+export function Checklist({ steps, onToggle, onDoing }) {
   return (
     <ol className="checklist">
       {steps.map((s, i) => (
-        <li key={s.id} className={s.done ? 'done' : ''}>
+        <li key={s.id} className={s.done ? 'done' : s.doing ? 'doing' : ''}>
           <label>
             <input type="checkbox" checked={s.done} onChange={() => onToggle(s.id)} />
             <span className="num">{i + 1}.</span>
@@ -391,10 +615,18 @@ export function Checklist({ steps, onToggle }) {
                   {shortDate(s.from)} → <b>due {shortDate(s.by)}</b>
                 </span>
                 {s.every && <span>check in {s.every}</span>}
+                {dueState(s) === 'overdue' && <span className="ws-late">overdue</span>}
+                {dueState(s) === 'soon' && <span className="ws-soon">due this week</span>}
+                {s.doing && !s.done && <span className="ws-doing">in progress</span>}
               </span>
               {s.event && <span className="if muted">On the timeline at {s.when}: {s.event}</span>}
             </span>
           </label>
+          {onDoing && !s.done && (
+            <button className="step-doing" onClick={() => onDoing(s.id)} aria-pressed={Boolean(s.doing)}>
+              {s.doing ? 'Pause' : 'Start'}
+            </button>
+          )}
         </li>
       ))}
     </ol>
