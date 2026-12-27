@@ -7,8 +7,7 @@ const KEY = '1000-realities:saved:v1'
 
 export function loadSavedItems() {
   try {
-    const list = JSON.parse(localStorage.getItem(KEY))
-    return Array.isArray(list) ? list : []
+    return withKeys(JSON.parse(localStorage.getItem(KEY)))
   } catch {
     return []
   }
@@ -27,7 +26,12 @@ export const settingsOf = ({ vars, forks, seed, horizon, scenario }) => ({ vars,
 // The description text doesn't change the map, so it doesn't count.
 // The description and the evidence/assumption tags don't change the map, so they don't invalidate saved items.
 const mapScenario = (sc) => (sc && ('story' in sc || 'facts' in sc) ? (({ story, facts, ...rest }) => rest)(sc) : sc)
-export const settingsKey = (s) => JSON.stringify([s.vars, s.forks, s.seed, s.horizon, mapScenario(s.scenario)])
+// Keys in a fixed order: the account's database stores settings with their keys reordered,
+// and the same settings must give the same key however they were stored.
+const sorted = (x) => (Array.isArray(x) ? x.map(sorted) : x && typeof x === 'object' ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, sorted(x[k])])) : x)
+export const settingsKey = (s) => JSON.stringify(sorted([s.vars, s.forks, s.seed, s.horizon, mapScenario(s.scenario)]))
+// Saved items carry their key; work it out again so items saved before this still match.
+export const withKeys = (list) => (Array.isArray(list) ? list.map((it) => (it?.settings ? { ...it, key: settingsKey(it.settings) } : it)) : [])
 
 const newId = () => `s${Date.now().toString(36)}${Math.floor(Math.random() * 1e4).toString(36)}`
 

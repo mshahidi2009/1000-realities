@@ -83,9 +83,11 @@ import { STORY_TEXT, buildStorylines } from './storylines.js'
 import { buildTerrain } from './terrain.js'
 import { QUESTIONS, VIEW_QUESTION, answer } from './insights.js'
 import { resolveGoal } from './plan.js'
-import { emptyPlan, findItem, loadSavedItems, makeItem, settingsKey, settingsOf, storeSavedItems } from './saved.js'
+import { emptyPlan, findItem, loadSavedItems, withKeys, makeItem, settingsKey, settingsOf, storeSavedItems } from './saved.js'
 import SavedPanel from './SavedPanel.jsx'
 import PlanCanvas from './PlanCanvas.jsx'
+import Workspace, { Checklist } from './Workspace.jsx'
+import { makeChecklist, progress } from './checklist.js'
 
 const STORAGE_KEY = '1000-realities:v1'
 const LAYOUT_KEY = '1000-realities:layout:v1'
@@ -394,7 +396,7 @@ export default function App() {
     setQuestion(s.question ?? 'auto')
     setScenario({ ...defaultScenario(), ...s.scenario })
     setCommitted({ vars: v, forks: s.forks ?? {}, horizon: h })
-    setSavedItems(Array.isArray(row.saved) ? row.saved : [])
+    setSavedItems(withKeys(row.saved))
     setIsolate(null)
     setFocusId('r')
     setSelectedId('r')
@@ -408,8 +410,8 @@ export default function App() {
         setAccountNotice('')
       })
       .catch(() => setAccountNotice("Couldn't open that environment. Try again."))
-  const saveNewEnv = (name) =>
-    createEnvironment({ name: cleanName(name || scenario.name || 'My environment'), settings: snapshot, saved: savedItems })
+  const saveNewEnv = (name, saved = savedItems) =>
+    createEnvironment({ name: cleanName(name || scenario.name || 'My environment'), settings: snapshot, saved })
       .then((row) => {
         setEnv({ id: row.id, name: row.name, userId: user?.id })
         setSync('saved')
@@ -494,7 +496,7 @@ export default function App() {
     }
   }
   const savedFor = (goal) => findItem(savedItems, goal, currentKey)
-  const hasPlan = (it) => it?.plan && (Object.values(it.plan.steps).some((x) => x.action || x.by) || it.plan.checkpoints.length || Object.values(it.plan.risks).some(Boolean) || it.plan.notes || Object.keys(it.plan.levers).length)
+  const hasPlan = (it) => it?.checklist || (it?.plan && (Object.values(it.plan.steps).some((x) => x.action || x.by) || it.plan.checkpoints.length || Object.values(it.plan.risks).some(Boolean) || it.plan.notes || Object.keys(it.plan.levers).length))
   const saveGoal = (goal, plan = null) => {
     const it = { ...makeItem({ goal, settings, title: goalTitle(goal), summary: summarize(goal) }), plan }
     setSavedItems((list) => [it, ...list])
@@ -509,6 +511,20 @@ export default function App() {
   }
   const updateItem = (id, patch) => setSavedItems((list) => list.map((x) => (x.id === id ? { ...x, ...patch, updated: Date.now() } : x)))
   const removeItem = (id) => setSavedItems((list) => list.filter((x) => x.id !== id))
+  // Pin a reality's checklist to the account: it joins Saved (or the star already there) and shows in the workspace.
+  // Signed in with nothing open from the account, the map is saved as a new environment so the plan reaches the workspace.
+  const pinPlan = (goal, checklist) => {
+    const it = savedFor(goal)
+    const next = it
+      ? savedItems.map((x) => (x.id === it.id ? { ...x, checklist, pinned: true, updated: Date.now() } : x))
+      : [{ ...makeItem({ goal, settings, title: goalTitle(goal), summary: summarize(goal) }), checklist, pinned: true }, ...savedItems]
+    setSavedItems(next)
+    if (user && !env) saveNewEnv(scenario.name || 'My environment', next)
+  }
+
+  // ---------- the account workspace ----------
+  const [showWorkspace, setShowWorkspace] = useState(false)
+  const afterOpen = useRef(null) // something to show once another environment is on the map
 
   // Put the map back to the settings something was saved with. Keeps the settings you had, to go back to.
   const [pending, setPending] = useState(null)
@@ -552,6 +568,19 @@ export default function App() {
     restoreSettings(it.settings)
     setPending({ key: it.key, run: () => showGoal(it.goal) })
   }
+  const openFromWorkspace = (envId, it) => {
+    setShowWorkspace(false)
+    if (envId === env?.id) return openOnMap(it)
+    afterOpen.current = { envId, it }
+    openEnv(envId)
+  }
+  useEffect(() => {
+    const a = afterOpen.current
+    if (a && env?.id === a.envId) {
+      afterOpen.current = null
+      openOnMap(a.it)
+    }
+  }, [env?.id, currentKey])
 
   // The plan canvas: open over the map, for one goal under one set of settings.
   const [canvas, setCanvas] = useState(null)
@@ -1660,6 +1689,11 @@ export default function App() {
           <button className={showSaved ? 'chip star on' : 'chip star'} onClick={() => { setShowAccount(false); setShowSaved((o) => !o) }} aria-expanded={showSaved} title="Realities and sets you saved, and your plans">
             ★ Saved{savedItems.length ? ` · ${savedItems.length}` : ''}
           </button>
+          {!phone && user && (
+            <button className="chip workspace-chip" onClick={() => { setShowSaved(false); setShowAccount(false); setShowWorkspace(true) }} title="Your plans, saved realities and environments">
+              ▦ Workspace
+            </button>
+          )}
           {!phone && accountChip}
           <nav className="trail" aria-label="Where you are in the tree">
             {pathTo(tree, focus).map((id, i) => (
@@ -1700,6 +1734,11 @@ export default function App() {
           )}
           <div className={phone && !moreOpen ? 'toggles folded' : 'toggles'}>
             {phone && accountChip}
+            {phone && user && (
+              <button className="chip" onClick={() => { setMoreOpen(false); setShowWorkspace(true) }}>
+                ▦ My workspace
+              </button>
+            )}
             <label className="chip select layout" title="Pick a question and the map switches to the layout that answers it">
               Asking:
               <select value={question === 'auto' ? 'auto' : (VIEW_QUESTION[view] ?? question)} onChange={(e) => askQuestion(e.target.value)}>
@@ -2002,6 +2041,13 @@ export default function App() {
         savedGoal={(goal) => Boolean(savedFor(goal))}
         onSave={toggleSave}
         onPlan={(goal) => openPlan(goal)}
+        planItem={(() => {
+          const it = savedFor({ kind: 'reality', id: selected })
+          return it?.checklist ? it : null
+        })()}
+        onPin={(checklist) => pinPlan({ kind: 'reality', id: selected }, checklist)}
+        onUpdateItem={updateItem}
+        onWorkspace={user ? () => setShowWorkspace(true) : null}
       />
       ) : (
         <div />
@@ -2039,6 +2085,25 @@ export default function App() {
           onStartBlank={startBlankEnv}
           onDeleted={(id) => env?.id === id && setEnv(null)}
           onClose={() => setShowAccount(false)}
+        />
+      )}
+      {showWorkspace && (
+        <Workspace
+          phone={phone}
+          env={env}
+          liveSaved={savedItems}
+          user={user}
+          onClose={() => setShowWorkspace(false)}
+          onOpenEnv={(id) => {
+            setShowWorkspace(false)
+            openEnv(id)
+          }}
+          onOpenItem={openFromWorkspace}
+          onUpdateItem={updateItem}
+          onNewEnv={() => {
+            setShowWorkspace(false)
+            startBlankEnv()
+          }}
         />
       )}
       {showSaved && (
@@ -2967,7 +3032,7 @@ function Splitter({ side, at, width, limits, onResize, onReset }) {
   )
 }
 
-function RealityPanel({ sameTraits, metric, tree, seed, nodeId, focusId, onSelect, onDrill, onUp, onFork, onEditFork, onRemoveFork, onHide, phone, savedGoal, onSave, onPlan }) {
+function RealityPanel({ sameTraits, metric, tree, seed, nodeId, focusId, onSelect, onDrill, onUp, onFork, onEditFork, onRemoveFork, onHide, phone, savedGoal, onSave, onPlan, planItem, onPin, onUpdateItem, onWorkspace }) {
   const n = tree.nodes[nodeId]
   const a = ARCHETYPES[n.archetype]
   const story = pathTo(tree, nodeId).slice(1).map((id) => tree.nodes[id])
@@ -2977,6 +3042,15 @@ function RealityPanel({ sameTraits, metric, tree, seed, nodeId, focusId, onSelec
   const [bigRun, setBigRun] = useState(false)
   useEffect(() => setBigRun(false), [nodeId, tree])
   const [kinds, setKinds] = useState(false) // the key to the five kinds of step, opened from the chip
+  // The timeline as a checklist: a draft until it's pinned, then the pinned copy.
+  const [draft, setDraft] = useState(null)
+  useEffect(() => setDraft(null), [nodeId, tree])
+  const checklist = planItem?.checklist ?? draft
+  const toggleStep = (id) => {
+    const flip = (c) => ({ ...c, steps: c.steps.map((s) => (s.id === id ? { ...s, done: !s.done } : s)) })
+    if (planItem) onUpdateItem(planItem.id, { checklist: flip(planItem.checklist) })
+    else setDraft(flip)
+  }
   const mcFrom = isLeaf ? focusId : nodeId
   const mc = useMemo(() => simulate(tree, mcFrom, seed, bigRun ? 10000 : 2000), [tree, mcFrom, seed, bigRun])
 
@@ -3063,7 +3137,41 @@ function RealityPanel({ sameTraits, metric, tree, seed, nodeId, focusId, onSelec
         )}
       </div>
 
-      {story.length > 0 && (
+      {checklist && (
+        <section className="plan-list">
+          <div className="plan-list-head">
+            <h3>Your plan</h3>
+            <span className="muted small">
+              {progress(checklist).done} of {checklist.steps.length} done
+            </span>
+          </div>
+          <p className="muted small">Each step of this reality, as something you can do. Dates count from {planItem ? 'the day you made it' : 'today'} and follow the timeline.</p>
+          <Checklist steps={checklist.steps} onToggle={toggleStep} />
+          <div className="plan-list-actions">
+            {planItem ? (
+              <>
+                <span className="pinned">📌 Pinned to your workspace</span>
+                {onWorkspace && (
+                  <button className="link" onClick={onWorkspace}>
+                    Open workspace
+                  </button>
+                )}
+              </>
+            ) : (
+              <>
+                <button className="primary" onClick={() => onPin(checklist)}>
+                  📌 Pin to my workspace
+                </button>
+                <button className="link" onClick={() => setDraft(null)}>
+                  Back to the timeline
+                </button>
+              </>
+            )}
+          </div>
+        </section>
+      )}
+
+      {story.length > 0 && !checklist && (
         <section>
           <h3>How this reality unfolded</h3>
           <ol className="story">
@@ -3086,6 +3194,9 @@ function RealityPanel({ sameTraits, metric, tree, seed, nodeId, focusId, onSelec
               </li>
             ))}
           </ol>
+          <button className="turn-plan" onClick={() => setDraft(makeChecklist(tree, story.map((s) => s.id)))}>
+            ☑ Turn this into a plan
+          </button>
         </section>
       )}
 
