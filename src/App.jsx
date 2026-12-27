@@ -95,6 +95,9 @@ const LAYOUT_KEY = '1000-realities:layout:v1'
 const LEFT = { def: 300, min: 220, max: 560 }
 const RIGHT = { def: 330, min: 260, max: 620 }
 const MIN_MAP = 320
+// How much bigger the panels and text are drawn: 1 up to a 1440 × 900 window, then growing
+// with the screen, up to twice the size.
+const uiScale = (w, h) => Math.round(Math.max(1, Math.min(2, w / 1440, h / 900)) * 20) / 20
 // Phones: the panels become sheets that slide up over the map, one at a time,
 // and the map draws at most PHONE_MAX_COUNT realities to stay smooth.
 // How a 1% better start has grown or shrunk by the end.
@@ -200,6 +203,20 @@ const oneIn = (p) => (p > 0.5 ? 'more likely than not' : `about 1 in ${Math.roun
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
 
 const ENV_KEY = '1000-realities:env:v1'
+// Names an environment gets before it has a scenario of its own.
+const GENERIC_ENV = ['New environment', 'My first environment', 'My environment', 'Untitled environment']
+const SMALL_WORDS = new Set('the and for with that this our your their from into about over than then them they have has had are was were will would should could can not but its it\'s who what when where which how why next last some more most very just also been being get got make made need want going'.split(' '))
+// Whether a scenario name is a different scenario from the one an environment was saved with,
+// rather than the same one reworded: most of the old name's words are gone.
+function isNewScenario(before, now) {
+  const words = (t) => ((t ?? '').toLowerCase().match(/[a-z0-9']+/g) ?? []).filter((w) => w.length > 2 && !SMALL_WORDS.has(w))
+  const old = words(before)
+  const cur = words(now)
+  if (!old.length || !cur.length) return false
+  const kept = old.filter((w) => cur.some((c) => c.startsWith(w) || w.startsWith(c))).length
+  // Wrongly asking costs a click; wrongly saving over the old scenario loses it.
+  return kept / old.length < 0.6
+}
 function loadEnvRef() {
   try {
     const e = JSON.parse(localStorage.getItem(ENV_KEY))
@@ -266,6 +283,13 @@ export default function App() {
   const [rightW, setRightW] = useState(initialLayout.rightW)
   const [size, setSize] = useState({ w: window.innerWidth, h: window.innerHeight })
   const phone = size.w < PHONE_W
+  // On a big monitor everything around the map grows with the screen, so text and buttons
+  // keep a comfortable size; the map itself always uses the real pixels.
+  const ui = phone ? 1 : uiScale(size.w, size.h)
+  const W = size.w / ui // the screen's width in the panels' own units
+  useEffect(() => {
+    document.documentElement.style.setProperty('--ui', String(ui))
+  }, [ui])
   const drawCount = phone ? Math.min(scenario.count ?? 1000, PHONE_MAX_COUNT) : scenario.count ?? 1000
   const fgRef = useRef()
   const fitOnStop = useRef(true)
@@ -400,7 +424,7 @@ export default function App() {
     setIsolate(null)
     setFocusId('r')
     setSelectedId('r')
-    setEnv({ id: row.id, name: row.name, userId: row.user_id })
+    setEnv({ id: row.id, name: row.name, userId: row.user_id, baseName: s.scenario?.name ?? '' })
     setSync('saved')
   }
   const openEnv = (id) =>
@@ -413,7 +437,7 @@ export default function App() {
   const saveNewEnv = (name, saved = savedItems) =>
     createEnvironment({ name: cleanName(name || scenario.name || 'My environment'), settings: snapshot, saved })
       .then((row) => {
-        setEnv({ id: row.id, name: row.name, userId: user?.id })
+        setEnv({ id: row.id, name: row.name, userId: user?.id, baseName: scenario.name ?? '' })
         setSync('saved')
         setAccountNotice('')
       })
@@ -447,6 +471,26 @@ export default function App() {
       })
       .catch(() => {})
   }, [user])
+  // A scenario typed over the one in this environment is a new scenario: don't save it over the
+  // old one until the person says whether to keep it as a new environment or replace the old.
+  const scName = (scenario.name ?? '').trim()
+  const newScenario = Boolean(user && env?.id && isNewScenario(env.baseName, scName))
+  // Environments remembered from before this check: take what's on the map as theirs.
+  useEffect(() => {
+    if (env && env.baseName === undefined) setEnv((e) => ({ ...e, baseName: scenario.name ?? '' }))
+  }, [env])
+  const pushEnv = (e) => {
+    setSync('saving')
+    // The environment's name follows its scenario, unless it was given a name of its own.
+    const follows = !e.baseName?.trim() || GENERIC_ENV.includes(e.name) || e.name === cleanName(e.baseName)
+    const name = follows && scName ? cleanName(scName) : e.name
+    return updateEnvironment(e.id, { name, settings: snapshot, saved: savedItems })
+      .then(() => {
+        setSync('saved')
+        setEnv((x) => (x?.id === e.id ? { ...x, name, baseName: scenario.name ?? '' } : x))
+      })
+      .catch(() => setSync('error'))
+  }
   // Save changes to the account after a short pause.
   useEffect(() => {
     if (!user || !env?.id || env.userId !== user.id) return
@@ -454,14 +498,21 @@ export default function App() {
       skipSave.current = false
       return
     }
+    if (newScenario) return setSync('pending')
     setSync('saving')
-    const t = setTimeout(() => {
-      updateEnvironment(env.id, { name: env.name, settings: snapshot, saved: savedItems })
-        .then(() => setSync('saved'))
-        .catch(() => setSync('error'))
-    }, 1200)
+    const t = setTimeout(() => pushEnv(env), 1200)
     return () => clearTimeout(t)
-  }, [snapshot, savedItems, env?.id, env?.name, user])
+  }, [snapshot, savedItems, env?.id, env?.name, user, newScenario])
+  // The save bar under the inputs: where the scenario is kept, and a button to save it now.
+  const saveBar = !accountsAvailable
+    ? { state: 'local' }
+    : !user
+      ? { state: 'signed-out', onSignIn: () => setShowAccount(true) }
+      : !env?.id
+        ? { state: 'unsaved', onSave: () => saveNewEnv(scenario.name || 'My environment') }
+        : newScenario
+          ? { state: 'new', envName: env.name, onSave: () => saveNewEnv(scenario.name), onReplace: () => pushEnv({ ...env, baseName: '' }) }
+          : { state: sync, envName: env.name, onSave: () => pushEnv(env) }
   const settings = useMemo(() => settingsOf({ vars: committed.vars, forks: committed.forks, seed, horizon: committed.horizon, scenario }), [committed, seed, scenario])
   const currentKey = useMemo(() => settingsKey(settings), [settings])
   // The engine levers for a set of slider values, as the map grows them (optionally for one direction).
@@ -1542,9 +1593,9 @@ export default function App() {
   }
 
   // Panel widths actually used: never squeeze the map below MIN_MAP.
-  const lw = phone ? 0 : showVars ? Math.min(leftW, Math.max(LEFT.min, size.w - MIN_MAP - (showDetails ? RIGHT.min : 0))) : 0
-  const rw = phone ? 0 : showDetails ? Math.min(rightW, Math.max(RIGHT.min, size.w - MIN_MAP - lw)) : 0
-  const graphW = Math.max(MIN_MAP, size.w - lw - rw)
+  const lw = phone ? 0 : showVars ? Math.min(leftW, Math.max(LEFT.min, W - MIN_MAP - (showDetails ? RIGHT.min : 0))) : 0
+  const rw = phone ? 0 : showDetails ? Math.min(rightW, Math.max(RIGHT.min, W - MIN_MAP - lw)) : 0
+  const graphW = Math.max(MIN_MAP, size.w - (lw + rw) * ui)
   const mapOnly = !showVars && !showDetails
 
   // Refit the camera when the map area changes size a lot (e.g. a panel opens or closes).
@@ -1581,7 +1632,7 @@ export default function App() {
   ) : null
 
   return (
-    <div className={phone ? 'app phone' : 'app'} style={phone ? undefined : { gridTemplateColumns: `${lw}px 1fr ${rw}px` }}>
+    <div className={phone ? 'app phone' : 'app'} style={phone ? undefined : { gridTemplateColumns: `${lw * ui}px 1fr ${rw * ui}px` }}>
       {showVars ? (
         <VariablesPanel
           weights={weights}
@@ -1615,6 +1666,7 @@ export default function App() {
           onStopEditing={() => setEditingFork(null)}
           onHide={() => setShowVars(false)}
           onReset={() => setVars((v) => ({ ...v, ...defaultVars(), ...Object.fromEntries(words.vars.map((x) => [x.key, x.def])) }))}
+          save={saveBar}
         />
       ) : (
         <div />
@@ -2057,9 +2109,10 @@ export default function App() {
         {showVars && !phone && (
           <Splitter
             side="left"
-            at={lw}
+            at={lw * ui}
             width={lw}
-            limits={{ min: LEFT.min, max: Math.min(LEFT.max, size.w - rw - MIN_MAP) }}
+            scale={ui}
+            limits={{ min: LEFT.min, max: Math.min(LEFT.max, W - rw - MIN_MAP) }}
             onResize={setLeftW}
             onReset={() => setLeftW(LEFT.def)}
           />
@@ -2067,9 +2120,10 @@ export default function App() {
         {showDetails && !phone && (
           <Splitter
             side="right"
-            at={rw}
+            at={rw * ui}
             width={rw}
-            limits={{ min: RIGHT.min, max: Math.min(RIGHT.max, size.w - lw - MIN_MAP) }}
+            scale={ui}
+            limits={{ min: RIGHT.min, max: Math.min(RIGHT.max, W - lw - MIN_MAP) }}
             onResize={setRightW}
             onReset={() => setRightW(RIGHT.def)}
           />
@@ -2609,7 +2663,7 @@ function DirectionCompare({ tree, onSelect, sameTraits }) {
   )
 }
 
-function VariablesPanel({ weights, view, onView, values, onChange, groups, words, scenario, onScenario, realities, phone, editingFork, onStopEditing, onHide, onReset, horizon, onHorizon, milestones, onMilestones }) {
+function VariablesPanel({ weights, view, onView, values, onChange, groups, words, scenario, onScenario, realities, phone, editingFork, onStopEditing, onHide, onReset, horizon, onHorizon, milestones, onMilestones, save }) {
   // Evidence or assumption, per input; saved with the scenario. Hidden while editing a what-if, which is hypothetical anyway.
   const facts = scenario.facts ?? {}
   const tagOf = (k) => (facts[k] ? 'evidence' : 'assumption')
@@ -2675,6 +2729,11 @@ function VariablesPanel({ weights, view, onView, values, onChange, groups, words
               // Until the user picks a type themselves, follow what they describe.
               const guess = suggestType(name)
               onScenario((sc) => ({ ...sc, name, type: !sc.typePicked && guess ? guess : sc.type }))
+            }}
+            onKeyDown={(e) => {
+              if (e.key !== 'Enter' || !save?.onSave) return
+              e.preventDefault()
+              save.onSave()
             }}
           />
           <StoryReader scenario={scenario} onScenario={onScenario} horizon={horizon} onHorizon={onHorizon} onMilestones={onMilestones} view={view} onView={onView} />
@@ -2997,15 +3056,68 @@ function VariablesPanel({ weights, view, onView, values, onChange, groups, words
           Reset variables to defaults
         </button>
       )}
+      {save && <SaveBar save={save} scenario={scenario} />}
     </aside>
   )
 }
 
 // ---------- right: the selected reality ----------
 
+// Pinned to the bottom of the inputs: where this scenario is kept, and a button to save it now.
+function SaveBar({ save, scenario }) {
+  const [flash, setFlash] = useState(false)
+  useEffect(() => {
+    if (!flash) return
+    const t = setTimeout(() => setFlash(false), 1800)
+    return () => clearTimeout(t)
+  }, [flash])
+  const name = (scenario.name ?? '').trim()
+  const go = () => {
+    save.onSave()
+    setFlash(true)
+  }
+  const { state, envName } = save
+  if (state === 'local') return <div className="save-bar"><span className="save-what">✓ Saved in this browser</span></div>
+  if (state === 'signed-out')
+    return (
+      <div className="save-bar">
+        <span className="save-what">Saved in this browser only</span>
+        <button className="primary" onClick={save.onSignIn}>Sign in to save</button>
+      </div>
+    )
+  if (state === 'new')
+    return (
+      <div className="save-bar new" role="status">
+        <span className="save-what">
+          <b>New scenario, not saved yet.</b> “{envName}” is unchanged in your account.
+        </span>
+        <div className="save-btns">
+          <button className="primary" onClick={go}>✓ Save as a new environment</button>
+          <button onClick={save.onReplace}>Replace “{envName}”</button>
+        </div>
+      </div>
+    )
+  if (state === 'unsaved')
+    return (
+      <div className="save-bar">
+        <span className="save-what">Not saved to your account yet</span>
+        <button className="primary" onClick={go}>✓ Save {name ? 'this scenario' : 'to my account'}</button>
+      </div>
+    )
+  const label = state === 'saving' ? 'Saving…' : state === 'error' ? "Couldn't save. Check your connection." : `✓ Saved to “${envName}”`
+  return (
+    <div className={state === 'error' ? 'save-bar error' : 'save-bar'}>
+      <span className="save-what">{label}</span>
+      <button className={state === 'error' ? 'primary' : ''} onClick={go} disabled={state === 'saving'}>
+        {state === 'error' ? 'Try again' : flash ? '✓ Saved' : 'Save now'}
+      </button>
+    </div>
+  )
+}
+
 // A draggable edge between the map and a panel. Drag it, use the arrow keys
 // when it has focus, or double-click it to go back to the default width.
-function Splitter({ side, at, width, limits, onResize, onReset }) {
+function Splitter({ side, at, width, scale = 1, limits, onResize, onReset }) {
   const clampW = (w) => Math.round(Math.max(limits.min, Math.min(limits.max, w)))
   const onPointerDown = (e) => {
     e.preventDefault()
@@ -3015,7 +3127,7 @@ function Splitter({ side, at, width, limits, onResize, onReset }) {
     const startW = width
     document.body.classList.add('resizing')
     const move = (ev) => {
-      const dx = ev.clientX - startX
+      const dx = (ev.clientX - startX) / scale
       onResize(clampW(side === 'left' ? startW + dx : startW - dx))
     }
     const up = () => {
