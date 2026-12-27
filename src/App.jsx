@@ -323,6 +323,39 @@ export default function App() {
     if (phone) setShowVars(false)
   }
 
+  // Scrolling zooms toward the pointer, so what's under it stays under it as you zoom in.
+  // The camera's own zoom only heads for the middle of the map; pinching on touch screens keeps it.
+  useEffect(() => {
+    const fg = fgRef.current
+    const el = fg?.renderer().domElement
+    const host = el?.parentElement
+    if (!host) return
+    const onWheel = (e) => {
+      if (!e.deltaY) return
+      e.preventDefault()
+      e.stopPropagation() // the camera's own wheel zoom never sees it
+      const cam = fg.camera()
+      const target = fg.controls().target
+      const r = el.getBoundingClientRect()
+      const ndc = new THREE.Vector3(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1, 0.5)
+      const ray = ndc.unproject(cam).sub(cam.position).normalize()
+      // Where the pointer meets the plane through the point the camera turns around.
+      const facing = target.clone().sub(cam.position).normalize()
+      const along = ray.dot(facing)
+      if (along < 1e-3) return
+      const point = cam.position.clone().addScaledVector(ray, target.clone().sub(cam.position).dot(facing) / along)
+      const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * 400 : e.deltaY
+      let k = Math.exp(Math.max(-0.5, Math.min(0.5, dy * 0.0015)))
+      const dist = cam.position.distanceTo(target)
+      k = Math.max(4 / dist, Math.min(40000 / dist, k)) // never through the map, never lost in space
+      cam.position.sub(point).multiplyScalar(k).add(point)
+      target.sub(point).multiplyScalar(k).add(point)
+      cam.lookAt(target)
+    }
+    host.addEventListener('wheel', onWheel, { capture: true, passive: false })
+    return () => host.removeEventListener('wheel', onWheel, { capture: true })
+  }, [])
+
   // Phones: fewer pixels to fill keeps the glow smooth and saves battery. Elsewhere the screen's own sharpness.
   useEffect(() => {
     const fg = fgRef.current
