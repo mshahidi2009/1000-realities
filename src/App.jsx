@@ -1664,31 +1664,21 @@ export default function App() {
         />
 
         <header className="topbar">
-          {!showVars && (
+          {!showVars && !phone && (
             <button className="chip" onClick={openVars}>
               ☰ Variables
             </button>
-          )}
-          {phone && (
-            <>
-              {!showDetails && (
-                <button className="chip" onClick={openDetails}>
-                  Details
-                </button>
-              )}
-              <button className={moreOpen ? 'chip more on' : 'chip more'} onClick={() => setMoreOpen((o) => !o)} aria-expanded={moreOpen} title="Layout, realities and more">
-                {moreOpen ? '✕' : '⋯'}
-              </button>
-            </>
           )}
           {backTo && (
             <button className="chip back" onClick={goBack} title={`Back to ${backTo} (Esc)`}>
               ← Back
             </button>
           )}
-          <button className={showSaved ? 'chip star on' : 'chip star'} onClick={() => { setShowAccount(false); setShowSaved((o) => !o) }} aria-expanded={showSaved} title="Realities and sets you saved, and your plans">
-            ★ Saved{savedItems.length ? ` · ${savedItems.length}` : ''}
-          </button>
+          {!phone && (
+            <button className={showSaved ? 'chip star on' : 'chip star'} onClick={() => { setShowAccount(false); setShowSaved((o) => !o) }} aria-expanded={showSaved} title="Realities and sets you saved, and your plans">
+              ★ Saved{savedItems.length ? ` · ${savedItems.length}` : ''}
+            </button>
+          )}
           {!phone && user && (
             <button className="chip workspace-chip" onClick={() => { setShowSaved(false); setShowAccount(false); setShowWorkspace(true) }} title="Your plans, saved realities and environments">
               ▦ Workspace
@@ -1732,12 +1722,22 @@ export default function App() {
               })}
             </nav>
           )}
-          <div className={phone && !moreOpen ? 'toggles folded' : 'toggles'}>
-            {phone && accountChip}
-            {phone && user && (
-              <button className="chip" onClick={() => { setMoreOpen(false); setShowWorkspace(true) }}>
-                ▦ My workspace
-              </button>
+          <div className={phone && !moreOpen ? 'toggles folded' : 'toggles'} role={phone ? 'dialog' : undefined} aria-label={phone ? 'More' : undefined}>
+            {phone && (
+              <div className="more-head">
+                <b>More</b>
+                <button className="icon" onClick={() => setMoreOpen(false)} aria-label="Close">
+                  ✕
+                </button>
+              </div>
+            )}
+            {phone && (
+              <div className="more-row">
+                {accountChip}
+                <button className={showSaved ? 'chip star on' : 'chip star'} onClick={() => { setMoreOpen(false); setShowAccount(false); setShowSaved(true) }}>
+                  ★ Saved{savedItems.length ? ` · ${savedItems.length}` : ''}
+                </button>
+              </div>
             )}
             <label className="chip select layout" title="Pick a question and the map switches to the layout that answers it">
               Asking:
@@ -2086,6 +2086,29 @@ export default function App() {
           onDeleted={(id) => env?.id === id && setEnv(null)}
           onClose={() => setShowAccount(false)}
         />
+      )}
+      {phone && (
+        <nav className="tabbar" aria-label="Main">
+          {[
+            ['map', '◎', 'Map', () => { setShowVars(false); setShowDetails(false); setMoreOpen(false); setShowSaved(false) }],
+            ['inputs', '☰', 'Inputs', () => { setMoreOpen(false); setShowSaved(false); if (showVars) setShowVars(false); else openVars() }],
+            ['reality', '◆', 'Reality', () => { setMoreOpen(false); setShowSaved(false); if (showDetails) setShowDetails(false); else openDetails() }],
+            ...(user ? [['workspace', '▦', 'Workspace', () => { setMoreOpen(false); setShowSaved(false); setShowWorkspace(true) }]] : []),
+            ['more', '⋯', 'More', () => { setShowVars(false); setShowDetails(false); setShowSaved(false); setMoreOpen((o) => !o) }],
+          ].map(([id, icon, label, act]) => {
+            const go = () => {
+              if (id !== 'workspace') setShowWorkspace(false)
+              act()
+            }
+            const on = id === (showWorkspace ? 'workspace' : moreOpen ? 'more' : showVars ? 'inputs' : showDetails ? 'reality' : showSaved ? 'more' : 'map')
+            return (
+              <button key={id} className={on ? 'tab on' : 'tab'} aria-current={on ? 'page' : undefined} onClick={go}>
+                <span aria-hidden="true">{icon}</span>
+                {label}
+              </button>
+            )
+          })}
+        </nav>
       )}
       {showWorkspace && (
         <Workspace

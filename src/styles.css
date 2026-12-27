@@ -753,3 +753,55 @@ button.cls-chip { cursor: pointer; min-height: 0; }
 .workspace.phone .ws-actions { width: 100%; }
 .workspace.phone .ws-phone-top { padding-bottom: 12px; border-bottom: 1px solid #1a2134; margin-bottom: 8px; }
 .workspace .step-edit-row label { border: 0; padding: 0; background: none; min-height: 0; margin: 0; }
+
+/* ---------- phone pass: a tab bar at the bottom, sheets above it ---------- */
+.app.phone { --tabbar: calc(60px + env(safe-area-inset-bottom)); }
+.tabbar {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 40; height: var(--tabbar);
+  display: flex; padding: 0 calc(4px + env(safe-area-inset-right)) env(safe-area-inset-bottom) calc(4px + env(safe-area-inset-left));
+  background: rgba(8, 11, 20, 0.97); border-top: 1px solid #1f2638; backdrop-filter: blur(10px);
+}
+.tabbar .tab {
+  flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+  background: none; border: 0; color: #8b94a8; font-size: 11px; font-weight: 550; -webkit-tap-highlight-color: transparent;
+}
+.tabbar .tab span { font-size: 19px; line-height: 1; }
+.tabbar .tab.on { color: #a6e6c0; }
+.tabbar .tab.on span { color: #6fcf97; }
+/* Sheets sit on the tab bar, not under it. */
+.app.phone .panel { bottom: var(--tabbar); padding-bottom: 20px; }
+.app.phone .panel.left { height: calc(100dvh - var(--tabbar) - 64px - env(safe-area-inset-top)); }
+.app.phone .panel.right { height: min(64dvh, calc(100dvh - var(--tabbar) - 64px - env(safe-area-inset-top))); }
+.app.phone .saved-panel { bottom: var(--tabbar); height: auto; }
+/* More: a full-width sheet with one control per row. */
+.app.phone .toggles {
+  position: fixed; left: 0; right: 0; bottom: var(--tabbar); z-index: 35; margin: 0;
+  flex-direction: column; align-items: stretch; gap: 8px; max-height: calc(100dvh - var(--tabbar) - 70px); overflow-y: auto;
+  padding: 10px 14px 16px; border-radius: 16px 16px 0 0; border-bottom: 0; background: #0b0f1a; box-shadow: 0 -12px 40px rgba(0, 0, 0, 0.55);
+  animation: sheet-in 0.22s ease-out both;
+}
+.app.phone .toggles > .chip, .app.phone .toggles > label.chip, .app.phone .toggles .more-row .chip { min-height: 44px; border-radius: 12px; }
+.app.phone .toggles > .chip.seg { flex-wrap: wrap; }
+.app.phone .toggles select { flex: 1; min-width: 0; font-size: 15px; }
+.app.phone .toggles > label.chip { display: flex; width: auto; }
+.more-head { display: flex; align-items: center; justify-content: space-between; padding: 2px 2px 4px; font-size: 16px; color: #e8ecf5; }
+.more-head .icon { width: 36px; height: 36px; }
+.more-row { display: flex; gap: 8px; }
+.more-row .chip { flex: 1; justify-content: center; }
+/* The legend is one row you can swipe, and the answer card sits above it. */
+.app.phone .legend {
+  bottom: calc(var(--tabbar) + 6px); left: 0; right: 0; padding: 0 8px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; gap: 4px; pointer-events: auto;
+}
+.app.phone .legend::-webkit-scrollbar { display: none; }
+.app.phone .legend .legend-item { flex: none; min-height: 32px; padding: 0 10px; border: 1px solid #222a3e; border-radius: 999px; background: rgba(10, 14, 26, 0.8); white-space: nowrap; }
+.app.phone .answer-card { bottom: calc(var(--tabbar) + 46px); }
+.app.phone .answer-q { min-height: 30px; margin-bottom: 0; }
+.app.phone .effects-card, .app.phone .slice-card { top: calc(70px + env(safe-area-inset-top)); bottom: auto; }
+.app.phone .isolate-bar { top: calc(60px + env(safe-area-inset-top)); }
+.app.phone .crumb, .app.phone .chip.back { min-height: 38px; }
+.app.phone .toggles, .app.phone .toggles * { box-sizing: border-box; }
+.app.phone .toggles > * { max-width: 100%; }
+.app.phone .more-row .chip { min-width: 0; }
+.app.phone .toggles > button.chip { justify-content: flex-start; text-align: left; }
+.app.phone .tabbar { z-index: 70; }
+.app.phone .workspace.phone { bottom: var(--tabbar); }
