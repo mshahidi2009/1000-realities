@@ -2,7 +2,7 @@
 // Plans you pinned, realities you saved and your environments (saved scenarios),
 // with a way back into the modeling session at every level.
 // Data lives in each environment's row; App.jsx owns the environment on the map.
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ARCHETYPES, NODE_CLASSES } from './engine.js'
 import { listWorkspace, updateEnvironment } from './cloud.js'
 import { progress, shortDate } from './checklist.js'
@@ -62,7 +62,15 @@ export default function Workspace({ phone, env, liveSaved, user, onClose, onOpen
   ) : !rows ? (
     <p className="ws-note">Loading your workspace…</p>
   ) : open ? (
-    <PlanPage x={open} onToggle={(id) => toggleStep(open, id)} onMap={() => onOpenItem(open.env.id, open.it)} onUnpin={() => unpin(open)} onRename={(title) => update(open.env.id, open.it.id, { title })} />
+    <PlanPage
+      x={open}
+      onToggle={(id) => toggleStep(open, id)}
+      onMap={() => onOpenItem(open.env.id, open.it)}
+      onUnpin={() => unpin(open)}
+      onRename={(title) => update(open.env.id, open.it.id, { title })}
+      onSteps={(steps) => update(open.env.id, open.it.id, { checklist: { ...open.it.checklist, steps, edited: true } })}
+      onNotes={(notes) => update(open.env.id, open.it.id, { checklist: { ...open.it.checklist, notes } })}
+    />
   ) : (
     <>
       {page === 'overview' && (
@@ -261,19 +269,54 @@ function EnvCard({ e, current, onOpen }) {
   )
 }
 
-function PlanPage({ x, onToggle, onMap, onUnpin, onRename }) {
+// A text box that grows with what's written in it, so long names and steps wrap instead of being cut off.
+function AutoText({ value, onChange, className, label, placeholder }) {
+  const ref = useRef(null)
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el) return
+    el.style.height = 'auto'
+    el.style.height = `${el.scrollHeight}px`
+  }, [value])
+  return <textarea ref={ref} rows={1} className={className} value={value} aria-label={label} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} />
+}
+
+const addDays = (iso, days) => {
+  const d = new Date(`${iso}T00:00:00`)
+  d.setDate(d.getDate() + days)
+  return d.toISOString().slice(0, 10)
+}
+
+function PlanPage({ x, onToggle, onMap, onUnpin, onRename, onSteps, onNotes }) {
   const p = progress(x.it.checklist)
+  const [editing, setEditing] = useState(false)
+  const steps = x.it.checklist.steps
+  const edit = (id, patch) => onSteps(steps.map((s) => (s.id === id ? { ...s, ...patch } : s)))
+  const move = (i, d) => {
+    const next = [...steps]
+    ;[next[i], next[i + d]] = [next[i + d], next[i]]
+    onSteps(next)
+  }
+  const remove = (id) => onSteps(steps.filter((s) => s.id !== id))
+  const add = () => {
+    const last = steps.at(-1)
+    const from = last?.by ?? new Date().toISOString().slice(0, 10)
+    onSteps([...steps, { id: `u-${Date.now().toString(36)}`, cls: 'action', verb: 'Do', text: '', event: '', when: '', from, by: addDays(from, 30), done: false, mine: true }])
+  }
   return (
     <>
       <div className="ws-title">
-        <div>
+        <div className="ws-title-main">
           <span className="ws-eyebrow">Plan · {x.env.name}</span>
-          <input className="ws-rename" value={x.it.title} aria-label="Plan name" onChange={(e) => onRename(e.target.value)} />
+          <AutoText className="ws-rename" value={x.it.title} label="Plan name" onChange={onRename} />
           <p className="muted">
             <Ending ending={x.it.summary?.ending} /> · made {shortDate(x.it.checklist.made)} · {p.done} of {p.total} done
           </p>
         </div>
         <div className="ws-actions">
+          <button className={editing ? 'primary' : ''} onClick={() => setEditing((e) => !e)}>
+            {editing ? 'Done editing' : '✎ Edit plan'}
+          </button>
           <button onClick={onMap}>See it on the map</button>
           <button className="link small" onClick={onUnpin}>
             Unpin
@@ -283,7 +326,48 @@ function PlanPage({ x, onToggle, onMap, onUnpin, onRename }) {
       <div className="ws-progress big">
         <i style={{ width: `${p.total ? (p.done / p.total) * 100 : 0}%` }} />
       </div>
-      <Checklist steps={x.it.checklist.steps} onToggle={onToggle} />
+      {editing ? (
+        <ol className="checklist editing">
+          {steps.map((s, i) => (
+            <li key={s.id} className={s.done ? 'done' : ''}>
+              <div className="step-edit">
+                <div className="step-edit-top">
+                  <input type="checkbox" checked={s.done} onChange={() => onToggle(s.id)} aria-label={`Step ${i + 1} done`} />
+                  <span className="num">{i + 1}.</span>
+                  <AutoText className="step-text" value={s.text} label={`Step ${i + 1}`} placeholder="What will you do?" onChange={(text) => edit(s.id, { text })} />
+                </div>
+                <div className="step-edit-row">
+                  <label>
+                    Start
+                    <input type="date" value={s.from} onChange={(e) => e.target.value && edit(s.id, { from: e.target.value })} />
+                  </label>
+                  <label>
+                    Due
+                    <input type="date" value={s.by} min={s.from} onChange={(e) => e.target.value && edit(s.id, { by: e.target.value })} />
+                  </label>
+                  <span className="step-tools">
+                    <button onClick={() => move(i, -1)} disabled={i === 0} aria-label="Move up" title="Move up">↑</button>
+                    <button onClick={() => move(i, 1)} disabled={i === steps.length - 1} aria-label="Move down" title="Move down">↓</button>
+                    <button className="danger" onClick={() => remove(s.id)} aria-label="Remove step" title="Remove step">✕</button>
+                  </span>
+                </div>
+                {s.event && <span className="if muted">From the timeline at {s.when}: {s.event}</span>}
+              </div>
+            </li>
+          ))}
+          <li>
+            <button className="add-step" onClick={add}>
+              + Add a step
+            </button>
+          </li>
+        </ol>
+      ) : (
+        <Checklist steps={steps} onToggle={onToggle} />
+      )}
+      <section className="ws-notes">
+        <h2>Notes</h2>
+        <AutoText className="ws-notes-box" value={x.it.checklist.notes ?? ''} label="Notes" placeholder="Anything to remember: who to call, what you learned, what changed." onChange={onNotes} />
+      </section>
     </>
   )
 }
@@ -298,7 +382,7 @@ export function Checklist({ steps, onToggle }) {
             <input type="checkbox" checked={s.done} onChange={() => onToggle(s.id)} />
             <span className="num">{i + 1}.</span>
             <span className="body">
-              <span className="do">{s.text}</span>
+              <span className="do">{s.text || 'Untitled step'}</span>
               <span className="meta">
                 <span className="cls" title={NODE_CLASSES[s.cls]?.text}>
                   {NODE_CLASSES[s.cls]?.mark} {s.verb}
@@ -308,7 +392,7 @@ export function Checklist({ steps, onToggle }) {
                 </span>
                 {s.every && <span>check in {s.every}</span>}
               </span>
-              <span className="if muted">On the timeline at {s.when}: {s.event}</span>
+              {s.event && <span className="if muted">On the timeline at {s.when}: {s.event}</span>}
             </span>
           </label>
         </li>

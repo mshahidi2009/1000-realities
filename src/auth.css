@@ -23,16 +23,16 @@
 .auth-code { font-size: 24px; letter-spacing: 0.3em; font-variant-numeric: tabular-nums; }
 .auth-agree { display: flex; flex-direction: column; gap: 14px; margin-top: 20px; color: #c4cad8; font-size: 14px; line-height: 1.45; }
 .auth-agree > div { display: flex; gap: 12px; align-items: flex-start; }
-.auth-agree input { flex: none; width: 22px; height: 22px; margin: 0; accent-color: #ffc53d; }
-.auth-go { width: 100%; min-height: 48px; margin-top: 20px; border: 0; border-radius: 10px; background: #ffc53d; color: #1a1406; font-weight: 680; font-size: 16px; }
-.auth-go:hover { background: #ffd56e; }
+.auth-agree input { flex: none; width: 22px; height: 22px; margin: 0; accent-color: #6fcf97; }
+.auth-go { width: 100%; min-height: 48px; margin-top: 20px; border: 0; border-radius: 10px; background: #6fcf97; color: #0b2416; font-weight: 680; font-size: 16px; }
+.auth-go:hover { background: #8ddcad; }
 .auth-go:disabled { opacity: 0.55; cursor: default; }
-.auth-link { padding: 4px 0; border: 0; background: none; color: #ffd98a; font-size: 14px; text-align: left; text-decoration: underline; text-underline-offset: 3px; }
+.auth-link { padding: 4px 0; border: 0; background: none; color: #a6e6c0; font-size: 14px; text-align: left; text-decoration: underline; text-underline-offset: 3px; }
 .auth-link:disabled { color: #8b94a8; text-decoration: none; cursor: default; }
 .auth-note { margin: 14px 0 0; color: #8b94a8; font-size: 13.5px; }
 .auth-error { margin: 14px 0 0; color: #ff9aa4; font-size: 14px; }
 .auth-more { display: flex; flex-wrap: wrap; gap: 6px 24px; margin-top: 16px; }
-.auth :focus-visible, .legal-dialog :focus-visible, .legal-page :focus-visible { outline: 2px solid #ffc53d; outline-offset: 2px; }
+.auth :focus-visible, .legal-dialog :focus-visible, .legal-page :focus-visible { outline: 2px solid #6fcf97; outline-offset: 2px; }
 .auth-wait { display: grid; place-items: center; height: 100dvh; color: #8b94a8; }
 
 @media (max-width: 860px) {
@@ -50,7 +50,7 @@
 .legal p { margin: 0 0 10px; }
 .legal ul { margin: 0 0 10px; padding-left: 20px; }
 .legal li { margin-bottom: 6px; }
-.legal mark { background: #ffc53d; color: #1a1406; padding: 0 3px; border-radius: 3px; }
+.legal mark { background: #6fcf97; color: #0b2416; padding: 0 3px; border-radius: 3px; }
 .legal-dialog { width: min(720px, calc(100vw - 24px)); max-width: none; height: min(800px, calc(100dvh - 24px)); max-height: none; padding: 0; border: 1px solid #2c3350; border-radius: 14px; background: #0b0f1a; color: inherit; }
 .legal-dialog[open] { display: flex; flex-direction: column; }
 .legal-dialog::backdrop { background: rgba(2, 3, 8, 0.75); }
@@ -58,7 +58,7 @@
 .legal-dialog .auth-go { width: auto; margin: 14px 28px 20px; }
 .legal-page { height: 100dvh; overflow-y: auto; padding: calc(24px + env(safe-area-inset-top)) 22px 60px; }
 .legal-page nav { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 16px; max-width: 68ch; margin: 0 auto 36px; font-size: 14px; }
-.legal-page nav a { color: #ffd98a; text-underline-offset: 3px; }
+.legal-page nav a { color: #a6e6c0; text-underline-offset: 3px; }
 
 /* ---------- account, at the foot of the environments drawer ---------- */
 footer.account { margin-top: 16px; padding-top: 12px; border-top: 1px solid #1a2032; }
