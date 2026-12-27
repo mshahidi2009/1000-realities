@@ -10,8 +10,13 @@
 
 import { createClient } from '@supabase/supabase-js'
 
-const SUPABASE_URL = 'https://urhievzbldpbhlgtqtqw.supabase.co'
-const SUPABASE_KEY = 'sb_publishable_RqTQiAdPOwmtcA5pXRz_bw_GyVElw_N'
+const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL ?? 'https://urhievzbldpbhlgtqtqw.supabase.co'
+const SUPABASE_KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY ?? 'sb_publishable_RqTQiAdPOwmtcA5pXRz_bw_GyVElw_N'
+
+// What an emailed sign-in link brought with it. Read before the client starts, because it tidies the address itself.
+const query = new URLSearchParams(window.location.search)
+const hash = new URLSearchParams(window.location.hash.slice(1))
+export const arrival = { tokenHash: query.get('token_hash'), failed: hash.get('error_code') ?? query.get('error_code') }
 
 export const supabase = (() => {
   try {
@@ -19,7 +24,7 @@ export const supabase = (() => {
       auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, storageKey: '1000-realities:auth' },
     })
   } catch {
-    return null // storage blocked (some sandboxed previews): the app runs without accounts
+    return null // storage blocked (some sandboxed previews): the sign-in screen explains
   }
 })()
 
@@ -30,22 +35,9 @@ const unwrap = ({ data, error }) => {
   return data
 }
 
-// ---------- signing in ----------
-
-const back = () => window.location.origin + window.location.pathname
-
-export const signIn = (email, password) => supabase.auth.signInWithPassword({ email, password }).then(unwrap)
-export const signUp = (email, password) => supabase.auth.signUp({ email, password, options: { emailRedirectTo: back() } }).then(unwrap)
-export const sendLink = (email) => supabase.auth.signInWithOtp({ email, options: { emailRedirectTo: back(), shouldCreateUser: true } }).then(unwrap)
-export const signOut = () => supabase.auth.signOut()
-
 // Errors in plain words.
 export function authMessage(e) {
   const m = String(e?.message ?? e ?? '')
-  if (/invalid login credentials/i.test(m)) return "That email and password don't match. Try again, or email yourself a sign-in link."
-  if (/email not confirmed/i.test(m)) return 'Confirm your email first: open the link we sent you, then sign in.'
-  if (/already registered|already been registered/i.test(m)) return 'There is already an account with that email. Sign in instead.'
-  if (/password should be at least|weak password/i.test(m)) return 'Choose a longer password: at least 8 characters.'
   if (/rate limit|too many|security purposes/i.test(m)) return 'Too many emails were sent just now. Wait a minute and try again.'
   if (/invalid.*email|email.*invalid/i.test(m)) return "That doesn't look like an email address."
   if (/failed to fetch|network/i.test(m)) return "Couldn't reach the server. Check your connection and try again."

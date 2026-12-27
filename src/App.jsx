@@ -353,8 +353,7 @@ export default function App() {
   const [showSaved, setShowSaved] = useState(false)
 
   // ---------- account and saved environments ----------
-  // Signed out, everything lives in this browser as before. Signed in, the
-  // environment on the map is saved to the account as it changes.
+  // The environment on the map is saved to the account as it changes, with a copy in this browser.
   const [user, setUser] = useState(accountsAvailable ? undefined : null) // undefined while the sign-in is being checked
   const [env, setEnv] = useState(loadEnvRef) // { id, name, userId } of the environment on the map
   const [sync, setSync] = useState('idle')
@@ -419,13 +418,17 @@ export default function App() {
   }
   // On signing in: keep going with this environment if it's this account's;
   // the first time, save what's on the map; otherwise let them choose.
+  const settledFor = useRef(null) // the sign-in is reported more than once; settle each account only once
   useEffect(() => {
     if (user === undefined) return
     if (!user) {
+      settledFor.current = null
       setSync('idle')
       if (env) setEnv(null)
       return
     }
+    if (settledFor.current === user.id) return
+    settledFor.current = user.id
     if (env?.userId === user.id) return
     listEnvironments()
       .then((rows) => {

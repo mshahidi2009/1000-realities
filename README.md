@@ -74,6 +74,30 @@ npm install
 npm run dev     # http://localhost:5180
 ```
 
+## Accounts
+
+People sign up or log in with a one-time code or link sent to their email (Supabase Auth; no
+passwords). Signing up requires ticking the User Agreement and the Privacy Policy, which are also
+public at `/terms` and `/privacy`. Environments save to the account as you work; the environments
+drawer (its chip is in the top bar) also has sign out and delete account.
+
+- `src/legal.js`: the text of both documents. **Have a lawyer review it before launch.** Changing `LEGAL_VERSION` asks everyone to agree again.
+- `src/cloud.js`: the Supabase connection and saved environments
+- `src/auth.js`: sign-in and the agreement record; `src/AuthGate.jsx` draws the screens
+- `supabase/migrations/`: the agreement table and the delete-account function
+
+To switch it on, in the Supabase project:
+
+1. Run the SQL in `supabase/migrations/` (already done on the `1000-realities` project).
+2. **Authentication > URL Configuration**: set the Site URL to the live address, and add it (with a
+   trailing `/`) and `http://localhost:5180/` to the redirect URLs.
+3. **Authentication > SMTP**: connect an email provider (Resend, Postmark...). Until then Supabase
+   only emails members of your own Supabase team.
+4. **Authentication > Email Templates**: paste `supabase/templates/sign-in.html` into both
+   *Magic link or OTP* and *Confirm sign up*, so each email has a code and a link.
+
+To use another Supabase project, set `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY`.
+
 ## Reading with Claude
 
 "Read my scenario" calls `api/read-scenario.js`, a Vercel serverless function, so the API key

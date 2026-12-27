@@ -1,8 +1,9 @@
-// The account drawer: sign in or create an account, then see, open, rename
-// and delete your saved environments.
+// The account drawer: see, open, rename and delete your saved environments,
+// sign out, and delete the account. Signing in happens before the app opens (AuthGate.jsx).
 
 import { useEffect, useState } from 'react'
-import { authMessage, deleteEnvironment, listEnvironments, sendLink, signIn, signOut, signUp } from './cloud.js'
+import AccountSection from './AccountSection.jsx'
+import { authMessage, deleteEnvironment, listEnvironments } from './cloud.js'
 
 const when = (iso) => {
   const d = new Date(iso)
@@ -18,79 +19,6 @@ const SYNC = {
   saving: 'Saving…',
   error: "Couldn't save. It will try again when you change something.",
   idle: '',
-}
-
-function SignIn() {
-  const [mode, setMode] = useState('in') // in | up
-  const [email, setEmail] = useState('')
-  const [password, setPassword] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [msg, setMsg] = useState(null) // { kind: 'err' | 'ok', text }
-
-  const go = async (e) => {
-    e.preventDefault()
-    if (!email.trim()) return setMsg({ kind: 'err', text: 'Enter your email.' })
-    if (password.length < 8) return setMsg({ kind: 'err', text: 'Enter a password of at least 8 characters.' })
-    setBusy(true)
-    setMsg(null)
-    try {
-      if (mode === 'in') await signIn(email.trim(), password)
-      else {
-        const r = await signUp(email.trim(), password)
-        if (!r.session) setMsg({ kind: 'ok', text: `Check ${email.trim()} for a link to confirm your account, then come back here and sign in.` })
-      }
-    } catch (err) {
-      setMsg({ kind: 'err', text: authMessage(err) })
-    }
-    setBusy(false)
-  }
-  const link = async () => {
-    if (!email.trim()) return setMsg({ kind: 'err', text: 'Enter your email first.' })
-    setBusy(true)
-    setMsg(null)
-    try {
-      await sendLink(email.trim())
-      setMsg({ kind: 'ok', text: `We emailed a sign-in link to ${email.trim()}. Open it on this device.` })
-    } catch (err) {
-      setMsg({ kind: 'err', text: authMessage(err) })
-    }
-    setBusy(false)
-  }
-
-  return (
-    <form className="account-form" onSubmit={go}>
-      <p className="muted">
-        {mode === 'in' ? 'Sign in to keep your environments and saved realities in your account, on any device.' : 'Create a free account to keep your environments and saved realities, on any device.'}
-      </p>
-      <label>
-        Email
-        <input className="text" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} />
-      </label>
-      <label>
-        Password
-        <input className="text" type="password" autoComplete={mode === 'in' ? 'current-password' : 'new-password'} value={password} onChange={(e) => setPassword(e.target.value)} />
-      </label>
-      {msg && <p className={msg.kind === 'err' ? 'account-msg err' : 'account-msg ok'}>{msg.text}</p>}
-      <button className="chip go" type="submit" disabled={busy}>
-        {busy ? 'One moment…' : mode === 'in' ? 'Sign in' : 'Create account'}
-      </button>
-      <div className="account-alt">
-        {mode === 'in' ? (
-          <>
-            <button type="button" className="link" onClick={link} disabled={busy}>Forgot your password? Email me a sign-in link</button>
-            <span>
-              New here? <button type="button" className="link" onClick={() => { setMode('up'); setMsg(null) }}>Create an account</button>
-            </span>
-          </>
-        ) : (
-          <span>
-            Already have one? <button type="button" className="link" onClick={() => { setMode('in'); setMsg(null) }}>Sign in</button>
-          </span>
-        )}
-      </div>
-      <small className="muted">Your realities stay in this browser too, so the app works without an account.</small>
-    </form>
-  )
 }
 
 export default function AccountPanel({ user, envId, envName, sync, notice, onRename, onOpen, onSaveNew, onStartBlank, onDeleted, onClose }) {
@@ -119,14 +47,12 @@ export default function AccountPanel({ user, envId, envName, sync, notice, onRen
   return (
     <aside className="saved-panel account-panel" aria-label="Your account">
       <div className="panel-head">
-        <h2>{user ? 'Your environments' : 'Sign in'}</h2>
+        <h2>Your environments</h2>
         <button className="icon" onClick={onClose} title="Close">
           ✕
         </button>
       </div>
-      {!user ? (
-        <SignIn />
-      ) : (
+      {user && (
         <>
           {notice && <p className="account-msg ok">{notice}</p>}
           {envId ? (
@@ -189,10 +115,7 @@ export default function AccountPanel({ user, envId, envName, sync, notice, onRen
             <button className="chip" onClick={onStartBlank}>+ Start a new one</button>
           </section>
 
-          <footer className="account-foot">
-            <small className="muted">Signed in as {user.email}</small>
-            <button className="link" onClick={() => signOut()}>Sign out</button>
-          </footer>
+          <AccountSection email={user.email} />
         </>
       )}
     </aside>
