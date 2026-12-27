@@ -22,7 +22,7 @@ const SYNC = {
   idle: '',
 }
 
-export default function AccountPanel({ user, envId, envName, sync, notice, onRename, onOpen, onSaveNew, onStartBlank, onDeleted, onClose }) {
+export default function AccountPanel({ user, envId, envName, sync, notice, onRename, onOpen, onSaveNew, onStartBlank, onDeleted, onSignOut, onClose }) {
   const [envs, setEnvs] = useState(null)
   const [err, setErr] = useState('')
   const [confirm, setConfirm] = useState(null)
@@ -116,7 +116,7 @@ export default function AccountPanel({ user, envId, envName, sync, notice, onRen
             <button className="chip" onClick={onStartBlank}>+ Start a new one</button>
           </section>
 
-          <AccountSection email={user.email} />
+          <AccountSection email={user.email} onSignOut={onSignOut} />
         </>
       )}
     </aside>

@@ -35,7 +35,8 @@ import {
   GOOD_SCORE,
 } from './engine.js'
 import AccountPanel from './AccountPanel.jsx'
-import { accountsAvailable, supabase, createEnvironment, getEnvironment, listEnvironments, updateEnvironment, cleanName } from './cloud.js'
+import { signOutAndClear } from './auth.js'
+import { accountsAvailable, createEnvironment, getEnvironment, listEnvironments, updateEnvironment, cleanName } from './cloud.js'
 import { readStory, cleanReading, storyKey, STORY_MAX } from './reader.js'
 import { hasAiConsent, setAiConsent } from './consent.js'
 import { site } from './native.js'
@@ -242,7 +243,9 @@ function nearest(tree, id) {
   return id ?? tree.rootId
 }
 
-export default function App() {
+// user: null without an account, undefined while someone is still signing in.
+// onSignIn: opens the sign-up screen over the map; 'save' when they got there by saving.
+export default function App({ user, onSignIn }) {
   const initial = useMemo(loadSaved, [])
   const [vars, setVars] = useState(initial.vars)
   const [forks, setForks] = useState(initial.forks)
@@ -419,17 +422,24 @@ export default function App() {
 
   // ---------- account and saved environments ----------
   // The environment on the map is saved to the account as it changes, with a copy in this browser.
-  const [user, setUser] = useState(accountsAvailable ? undefined : null) // undefined while the sign-in is being checked
   const [env, setEnv] = useState(loadEnvRef) // { id, name, userId } of the environment on the map
   const [sync, setSync] = useState('idle')
   const [showAccount, setShowAccount] = useState(false)
   const [accountNotice, setAccountNotice] = useState('')
-  useEffect(() => {
-    if (!supabase) return
-    supabase.auth.getSession().then(({ data }) => setUser(data.session?.user ?? null)).catch(() => setUser(null))
-    const { data } = supabase.auth.onAuthStateChange((_e, session) => setUser(session?.user ?? null))
-    return () => data.subscription.unsubscribe()
-  }, [])
+  // Saving is what an account is for. The item is kept in this browser either way, so backing out loses nothing.
+  const askToSave = () => user === null && accountsAvailable && onSignIn('save')
+  // Signing out clears this device, so make sure the account has everything first.
+  const leave = async (anyway) => {
+    if (!anyway) {
+      if (!env || newScenario) return 'unsaved'
+      try {
+        await updateEnvironment(env.id, { name: env.name, settings: snapshot, saved: savedItems })
+      } catch {
+        return 'unsaved'
+      }
+    }
+    await signOutAndClear()
+  }
   useEffect(() => {
     try {
       if (env) localStorage.setItem(ENV_KEY, JSON.stringify(env))
@@ -482,22 +492,22 @@ export default function App() {
       .catch(() => setAccountNotice("Couldn't start a new one. Try again."))
   }
   // On signing in: keep going with this environment if it's this account's;
-  // the first time, save what's on the map; otherwise let them choose.
+  // the first time, or with work done before signing in, save what's on the map; otherwise let them choose.
   const settledFor = useRef(null) // the sign-in is reported more than once; settle each account only once
   useEffect(() => {
     if (user === undefined) return
     if (!user) {
       settledFor.current = null
       setSync('idle')
-      if (env) setEnv(null)
-      return
+      return // env is kept: signing out clears the device, so this is an expired sign-in they'll come back to
     }
     if (settledFor.current === user.id) return
     settledFor.current = user.id
     if (env?.userId === user.id) return
     listEnvironments()
       .then((rows) => {
-        if (!rows.length) return saveNewEnv(scenario.name || 'My first environment')
+        const guestWork = !env && (savedItems.length > 0 || scenario.name?.trim() || scenario.story?.trim())
+        if (!rows.length || guestWork) return saveNewEnv(scenario.name || (rows.length ? 'New environment' : 'My first environment'))
         setEnv(null)
         setAccountNotice('Welcome back. Open one of your environments below, or save what is on the map now as a new one.')
         setShowAccount(true)
@@ -540,7 +550,7 @@ export default function App() {
   const saveBar = !accountsAvailable
     ? { state: 'local' }
     : !user
-      ? { state: 'signed-out', onSignIn: () => setShowAccount(true) }
+      ? { state: 'signed-out', onSignIn: () => onSignIn('save') }
       : !env?.id
         ? { state: 'unsaved', onSave: () => saveNewEnv(scenario.name || 'My environment') }
         : newScenario
@@ -589,7 +599,10 @@ export default function App() {
   // A star toggles; something with a plan written in it is only removed from Saved itself.
   const toggleSave = (goal) => {
     const it = savedFor(goal)
-    if (!it) return saveGoal(goal)
+    if (!it) {
+      saveGoal(goal)
+      return askToSave()
+    }
     if (hasPlan(it)) return setShowSaved(true)
     setSavedItems((list) => list.filter((x) => x.id !== it.id))
   }
@@ -605,6 +618,7 @@ export default function App() {
       : [{ ...makeItem({ goal, settings, title: goalTitle(goal), summary: summarize(goal) }), [field]: plan, pinned: true }, ...savedItems]
     setSavedItems(next)
     if (user && !env) saveNewEnv(scenario.name || 'My environment', next)
+    askToSave()
   }
 
   // ---------- the account workspace ----------
@@ -1649,9 +1663,9 @@ export default function App() {
   const accountChip = accountsAvailable ? (
             <button
               className={showAccount ? 'chip account on' : 'chip account'}
-              onClick={() => { setShowSaved(false); setMoreOpen(false); setShowAccount((o) => !o) }}
+              onClick={() => { setShowSaved(false); setMoreOpen(false); user ? setShowAccount((o) => !o) : onSignIn('open') }}
               aria-expanded={showAccount}
-              title={user ? `${env ? env.name : 'Not saved to your account'} · ${user.email}` : 'Sign in to keep your environments in your account'}
+              title={user ? `${env ? env.name : 'Not saved to your account'} · ${user.email}` : 'Keep your work in an account, on any device'}
             >
               {user ? (
                 <>
@@ -1659,7 +1673,7 @@ export default function App() {
                   {env ? env.name : 'Not saved'}
                 </>
               ) : (
-                'Sign in'
+                'Sign up or log in'
               )}
             </button>
   ) : null
@@ -1668,6 +1682,7 @@ export default function App() {
     <div className={phone ? 'app phone' : 'app'} style={phone ? undefined : { gridTemplateColumns: `${lw * ui}px 1fr ${rw * ui}px` }}>
       {showVars ? (
         <VariablesPanel
+          guest={user === null}
           weights={weights}
           view={view}
           onView={(v) => {
@@ -2168,6 +2183,7 @@ export default function App() {
           envName={env?.name ?? ''}
           sync={sync}
           notice={accountNotice}
+          onSignOut={leave}
           onRename={(name) => setEnv((e) => (e ? { ...e, name } : e))}
           onOpen={openEnv}
           onSaveNew={saveNewEnv}
@@ -2261,13 +2277,18 @@ export default function App() {
               } else {
                 const id = saveGoal(canvas.goal, canvas.draft)
                 setCanvas((c) => ({ ...c, itemId: id }))
+                askToSave()
               }
             }}
             words={words}
             values={valuesFor(words, committed.vars)}
             levFor={levFor}
             metric={words.metric}
-            onClose={() => setCanvas(null)}
+            onClose={() => {
+              // Plans save as they're typed; ask once the writing is done, not in the middle of it.
+              if (canvasItem && hasPlan(canvasItem)) askToSave()
+              setCanvas(null)
+            }}
             onShowOnMap={(goal) => {
               setCanvas(null)
               showGoal(goal)
@@ -2696,7 +2717,7 @@ function DirectionCompare({ tree, onSelect, sameTraits }) {
   )
 }
 
-function VariablesPanel({ weights, view, onView, values, onChange, groups, words, scenario, onScenario, realities, phone, editingFork, onStopEditing, onHide, onReset, horizon, onHorizon, milestones, onMilestones, save }) {
+function VariablesPanel({ guest, weights, view, onView, values, onChange, groups, words, scenario, onScenario, realities, phone, editingFork, onStopEditing, onHide, onReset, horizon, onHorizon, milestones, onMilestones, save }) {
   // Evidence or assumption, per input; saved with the scenario. Hidden while editing a what-if, which is hypothetical anyway.
   const facts = scenario.facts ?? {}
   const tagOf = (k) => (facts[k] ? 'evidence' : 'assumption')
@@ -3089,6 +3110,13 @@ function VariablesPanel({ weights, view, onView, values, onChange, groups, words
           Reset variables to defaults
         </button>
       )}
+      {guest && (
+        <footer className="guest guest-links">
+          <a className="link" href={site('/terms')} target="_blank" rel="noreferrer">User Agreement</a>
+          <a className="link" href={site('/privacy')} target="_blank" rel="noreferrer">Privacy Policy</a>
+          <a className="link" href={site('/support')} target="_blank" rel="noreferrer">Help</a>
+        </footer>
+      )}
       {save && <SaveBar save={save} scenario={scenario} />}
     </aside>
   )
@@ -3115,7 +3143,7 @@ function SaveBar({ save, scenario }) {
     return (
       <div className="save-bar">
         <span className="save-what">Saved in this browser only</span>
-        <button className="primary" onClick={save.onSignIn}>Sign in to save</button>
+        <button className="primary" onClick={save.onSignIn}>Sign up to save</button>
       </div>
     )
   if (state === 'new')

@@ -50,7 +50,7 @@ To do (owner):
 - Screenshots: iPhone 6.9" and iPad 13" (or make the app iPhone-only to skip iPad).
 - Review notes: a demo account. Sign-in is by emailed code, so give the reviewer an account Apple can get a code for, or set up a review login.
 
-Review risk to decide on:
-- The map only opens after signing in. Apple guideline 5.1.1 asks that apps let people use features that don't need an account without signing in. Letting people try the map signed out, and asking them to sign in only to save, is the safer path.
+Decided:
+- The map opens without an account (guideline 5.1.1). Saving a reality, a set or a plan opens sign-up, with both agreements. Declining keeps the work in that browser.
 
 Updating the iPhone app after web changes: `npm run ios:sync` (needs Node 24, fetched automatically).

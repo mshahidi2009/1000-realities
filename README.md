@@ -76,6 +76,10 @@ npm run dev     # http://localhost:5180
 
 ## Accounts
 
+The map opens without an account, and the work stays in that browser. Saving something opens the
+sign-up screen; after signing up, the map on screen goes into the new account. Signing out clears
+the device.
+
 People sign up or log in with a one-time code or link sent to their email (Supabase Auth; no
 passwords). Signing up requires ticking the User Agreement and the Privacy Policy, which are also
 public at `/terms` and `/privacy`. Environments save to the account as you work; the environments
