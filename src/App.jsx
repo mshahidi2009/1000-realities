@@ -2930,6 +2930,7 @@ function VariablesPanel({ guest, weights, view, onView, values, onChange, groups
             }}
           />
           <StoryReader scenario={scenario} onScenario={onScenario} horizon={horizon} onHorizon={onHorizon} onMilestones={onMilestones} view={view} onView={onView} />
+          {scenario.composite?.groups && <ReadAs scenario={scenario} onScenario={onScenario} />}
           <div className="sc-actions">
             <button className={editWords ? 'chip on' : 'chip'} onClick={() => setEditWords((x) => !x)}>
               {editWords ? '✓ Done editing words' : '✎ Use my own words'}
@@ -2943,7 +2944,7 @@ function VariablesPanel({ guest, weights, view, onView, values, onChange, groups
           {editWords && <small className="note">Rename any variable, its slider ends, or any event so they describe your situation.</small>}
           <Directions scenario={scenario} onScenario={onScenario} />
           <Adversity scenario={scenario} onScenario={onScenario} />
-          {scenario.composite?.groups ? <ReadAs scenario={scenario} onScenario={onScenario} /> : <>
+          {scenario.composite?.groups ? null : <>
           <small className="sc-sub">What kind of decision is it?</small>
           <div className="pills sc-types" role="group" aria-label="Scenario type">
             {SCENARIO_TYPES.map((t) => (
@@ -3329,7 +3330,7 @@ function SaveBar({ save, scenario }) {
   const label = state === 'saving' ? 'Saving…' : state === 'error' ? "Couldn't save. Check your connection." : `✓ Saved to “${envName}”`
   return (
     <div className={state === 'error' ? 'save-bar error' : 'save-bar'}>
-      <span className="save-what">{label}</span>
+      <span className="save-what one-line" title={label}>{label}</span>
       <div className="save-btns inline">
         <button className={state === 'error' ? 'primary' : ''} onClick={go} disabled={state === 'saving'}>
           {state === 'error' ? 'Try again' : flash ? '✓ Saved' : 'Save now'}
