@@ -62,9 +62,8 @@
 .legal-page nav { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 16px; max-width: 68ch; margin: 0 auto 36px; font-size: 14px; }
 .legal-page nav a { color: #a6e6c0; text-underline-offset: 3px; }
 
-/* ---------- without an account: foot of the variables panel ---------- */
+/* ---------- without an account: legal links in the variables panel ---------- */
 .guest { margin-top: 18px; padding-top: 12px; border-top: 1px solid #1a2032; color: #aab3c5; }
-.guest p { margin: 0 0 8px; }
 .guest-links { display: flex; flex-wrap: wrap; gap: 2px 14px; }
 
 /* ---------- account, at the foot of the environments drawer ---------- */

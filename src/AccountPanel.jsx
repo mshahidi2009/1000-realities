@@ -18,6 +18,7 @@ const SYNC = {
   saved: 'Saved to your account',
   saving: 'Saving…',
   error: "Couldn't save. It will try again when you change something.",
+  pending: 'New scenario, not saved yet: choose how to save it at the bottom of the inputs.',
   idle: '',
 }
 
