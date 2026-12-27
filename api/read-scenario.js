@@ -13,6 +13,11 @@
 import Anthropic from '@anthropic-ai/sdk'
 import { jsonSchemaOutputFormat } from '@anthropic-ai/sdk/helpers/json-schema'
 import { EVENTS } from '../src/engine.js'
+import { compose } from './_lib/compose.js'
+import { FAMILIES } from './_lib/families.js'
+
+const SHAPES = ['breakout', 'steady', 'freedom', 'pivot', 'stall', 'collapse']
+const ending = (what) => ({ type: 'object', additionalProperties: false, required: ['name', 'text'], properties: { name: { type: 'string', description: `${what}. 2 to 5 words, in this situation's own terms.` }, text: { type: 'string', description: 'What it means for them, one short sentence.' } } })
 
 const MODEL = 'claude-haiku-5-5'
 const STORY_MAX = 1500
@@ -24,9 +29,29 @@ const LAYOUTS = ['mindmap', 'strands', 'fractal', 'terrain', 'galaxy']
 const SCHEMA = {
   type: 'object',
   additionalProperties: false,
-  required: ['type', 'directions', 'milestones', 'pressures', 'events', 'horizon_months', 'layout', 'layout_reason'],
+  required: ['type', 'families', 'endings', 'measure', 'directions', 'milestones', 'pressures', 'events', 'horizon_months', 'layout', 'layout_reason'],
   properties: {
     type: { type: 'string', enum: TYPES, description: 'The kind of decision.' },
+    families: {
+      type: 'array',
+      description: 'The scenario families this situation belongs to, 1 to 4, with how much of it each one is. Weights add up to about 1.',
+      items: { type: 'object', additionalProperties: false, required: ['id', 'weight'], properties: { id: { type: 'string', enum: FAMILIES.map((f) => f.id) }, weight: { type: 'number' } } },
+    },
+    endings: {
+      type: 'object',
+      description: 'The six ways this situation could end, named for this situation.',
+      additionalProperties: false,
+      required: SHAPES,
+      properties: {
+        breakout: ending('The big win'),
+        steady: ending('Good, and steadily getting better'),
+        freedom: ending('Good on their own terms: smaller, calmer or freer, and still a success'),
+        pivot: ending('It led somewhere different from the plan'),
+        stall: ending('Stuck: it neither fails nor moves forward'),
+        collapse: ending('It breaks down'),
+      },
+    },
+    measure: { type: 'string', description: 'What the main measure of progress is called here, 1 to 3 words (e.g. Account value).' },
     directions: {
       type: 'array',
       description: 'The distinct options the person is choosing between, 2 to 7 words each, written as actions. Empty if they name none.',
@@ -93,7 +118,12 @@ Pick the layout that answers the question this situation is really asking:
 The map grows from a fixed set of events. Each has a role in the simulation, given here generically. For every one, say how that role would actually show up in this person's situation, so the map reads as their story: in a client negotiation, "a fast follower clones your offer" might become "A cheaper agency pitches the client". Keep each event's role (good or bad, sudden or slow) and keep the person as "you". Mark an event as not applying only if nothing like it could happen here; keep at least the steady, compounding, pivot and recalibrate events.
 
 Events:
-${EVENTS.map((e) => `- ${e.id}: ${e.label}. ${e.text}`).join('\n')}`
+${EVENTS.map((e) => `- ${e.id}: ${e.label}. ${e.text}`).join('\n')}
+
+Scenario families are frameworks for how kinds of situation unfold. A situation usually belongs to several at once: a founder deciding whether to accept an investment is fundraising, personal autonomy, negotiation and business formation. Pick the families that genuinely shape how this situation could go, and weigh them by how much of it each one is.
+
+Families:
+${FAMILIES.map((f) => `- ${f.id}: ${f.name} (${f.domain}). ${f.blurb}`).join('\n')}`
 
 // Best effort: counts live per warm server instance, so this is a brake, not a wall.
 const counts = new Map()
@@ -129,7 +159,7 @@ export default async function handler(req, res) {
   const story = String(req.body?.story ?? '').trim().slice(0, STORY_MAX)
   if (story.length < 12) return res.status(400).json({ error: 'too_short' })
 
-  const key = `v2:${story.toLowerCase().replace(/\s+/g, ' ')}`
+  const key = `v3:${story.toLowerCase().replace(/\s+/g, ' ')}`
   if (cache.has(key)) return res.status(200).json({ reading: cache.get(key), cached: true })
 
   const ip = String(req.headers['x-forwarded-for'] ?? '').split(',')[0].trim() || 'unknown'
@@ -148,6 +178,11 @@ export default async function handler(req, res) {
       return res.status(502).json({ error: 'no_reading', reason: response.stop_reason })
     }
     const reading = response.parsed_output
+    // The families' blend, adapted with Claude's names for the endings and the measure.
+    reading.composite = compose(
+      (reading.families ?? []).map((f) => ({ id: f.id, w: Number(f.weight) || 0 })),
+      { outcomes: reading.endings, metric: reading.measure },
+    )
     if (cache.size > 500) cache.clear()
     cache.set(key, reading)
     return res.status(200).json({ reading })

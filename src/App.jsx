@@ -33,6 +33,7 @@ import {
   sensitivity,
   CRITERIA,
   GOOD_SCORE,
+  lensShape,
 } from './engine.js'
 import AccountPanel from './AccountPanel.jsx'
 import { signOutAndClear } from './auth.js'
@@ -260,7 +261,7 @@ export default function App({ user, onSignIn }) {
   const [scenario, setScenario] = useState(initial.scenario)
   const words = useMemo(() => resolveWords(scenario, EVENTS), [scenario])
   // The six endings take this kind of decision's own names, before anything draws them.
-  useMemo(() => setOutcomeNames(words.type.outcomes), [words.type])
+  useMemo(() => setOutcomeNames(words.type.outcomes, words.type.reflections), [words.type])
   // What matters to this person: scores every reality, so "ending well" is theirs.
   const weights = useMemo(() => weightsFor(scenario, words.type), [scenario, words.type])
   const metric = words.metric
@@ -2123,6 +2124,7 @@ export default function App({ user, onSignIn }) {
         <FactorPanel web={web} id={webFocus} onSelect={setWebFocus} onHide={() => setShowDetails(false)} />
       ) : showDetails ? (
       <RealityPanel
+        composite={scenario.composite}
         sameTraits={(scenario.directions ?? []).every((d) => !Object.values(d.traits ?? {}).some((x) => x !== 50))}
         metric={words.metric}
         onHide={() => setShowDetails(false)}
@@ -2341,6 +2343,18 @@ const READ_FAIL = {
   busy: 'Claude is busy right now. Try again in a minute; the free reader still works.',
 }
 
+// The scenario family library lives on the server; this asks it for a blend.
+async function composeFamilies(body) {
+  try {
+    const r = await fetch(site('/api/compose'), { method: body ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined })
+    return r.ok ? await r.json() : null
+  } catch {
+    return null
+  }
+}
+const familyKey = (c) => (c?.families ?? []).map((f) => `${f.id}:${f.w}`).join(',')
+const familyNames = (c) => (c?.families ?? []).map((f) => f.name).join(' · ')
+
 // The description box, what the free reader (or Claude) found in it, and
 // buttons to use each finding.
 function StoryReader({ scenario, onScenario, horizon, onHorizon, onMilestones, view, onView }) {
@@ -2354,6 +2368,19 @@ function StoryReader({ scenario, onScenario, horizon, onHorizon, onMilestones, v
   const read = useMemo(() => (raw ? cleanReading(raw) : null), [raw])
   const f = read ?? free
   const by = read ? 'Claude' : 'the free reader'
+  // The free reader's families come from the server's library, a moment after typing stops.
+  const [freeComp, setFreeComp] = useState(null) // { key, composite }
+  useEffect(() => {
+    if (read || story.trim().length < 12 || freeComp?.key === key) return
+    const id = setTimeout(async () => {
+      const body = await composeFamilies({ text: story })
+      setFreeComp({ key, composite: body?.composite ?? null })
+    }, 700)
+    return () => clearTimeout(id)
+  }, [key, read, story, freeComp?.key])
+  const comp = read?.composite ?? (freeComp?.key === key ? freeComp.composite : null)
+  const compNew = comp && familyKey(comp) !== familyKey(scenario.composite) ? comp : null
+  const useComp = () => onScenario((sc) => ({ ...sc, composite: comp, weights: null }))
 
   const has = (list, label) => (list ?? []).some((x) => x.label?.trim().toLowerCase() === label.toLowerCase())
   const dirs = f.directions.filter((d) => !has(scenario.directions, d))
@@ -2366,7 +2393,7 @@ function StoryReader({ scenario, onScenario, horizon, onHorizon, onMilestones, v
   const ev = f.events
   const evNew = ev && Object.entries(ev).some(([id, w]) => (scenario.custom?.events?.[id] ?? '') !== w.label || (scenario.offEvents ?? []).includes(id) !== w.off)
   const evOff = ev ? Object.values(ev).filter((w) => w.off).length : 0
-  const any = dirs.length || mils.length || advs.length || typeOk || hz || lay || evNew
+  const any = dirs.length || mils.length || advs.length || typeOk || hz || lay || evNew || compNew
   const useEvents = () =>
     onScenario((sc) => ({
       ...sc,
@@ -2395,6 +2422,7 @@ function StoryReader({ scenario, onScenario, horizon, onHorizon, onMilestones, v
     if (mils.length) addMil(mils, hz ?? horizon)
     if (lay) onView(lay.view)
     if (evNew) useEvents()
+    if (compNew) useComp()
   }
 
   const [asking, setAsking] = useState(false) // showing the permission question
@@ -2489,6 +2517,14 @@ function StoryReader({ scenario, onScenario, horizon, onHorizon, onMilestones, v
               ))}
             </div>
           )}
+          {compNew && (
+            <div className="found-row read-as-found">
+              <span className="found-kind" title="The kinds of situation this is. Each brings its own endings, measures, variables and risks.">Read as</span>
+              <button className="chip" onClick={useComp} title={compNew.families.map((x) => `${x.name} (${x.domain}) ${Math.round(x.w * 100)}%`).join('\n')}>
+                + {familyNames(compNew)}
+              </button>
+            </div>
+          )}
           {(typeOk || hz) && (
             <div className="found-row">
               {typeOk && <button className="chip" onClick={() => onScenario((sc) => ({ ...sc, type: typeOk.id, typePicked: true }))}>Type: {typeOk.name}</button>}
@@ -2514,6 +2550,69 @@ function StoryReader({ scenario, onScenario, horizon, onHorizon, onMilestones, v
           {any ? <button className="chip go add-all" onClick={addAll}>Use all of these</button> : null}
         </div>
       )}
+    </div>
+  )
+}
+
+// The scenario families a scenario is read through. Remove one, add another, or go back
+// to a basic type. Changing them asks the server to compose the blend again.
+function ReadAs({ scenario, onScenario }) {
+  const c = scenario.composite
+  const [all, setAll] = useState(null)
+  const [busy, setBusy] = useState(false)
+  const [adding, setAdding] = useState(false)
+  const recompose = async (families) => {
+    setBusy(true)
+    const body = await composeFamilies({ families })
+    setBusy(false)
+    if (!body?.composite) return
+    const next = body.composite
+    // Keep the endings fitted to this scenario while the lead family stays the same.
+    if (next.families[0]?.id === c.families[0]?.id) Object.assign(next, { outcomes: c.outcomes, metric: c.metric })
+    onScenario((sc) => ({ ...sc, composite: next, weights: null }))
+  }
+  const remove = (id) => recompose(c.families.filter((f) => f.id !== id).map((f) => ({ id: f.id, w: f.w })))
+  const add = (id) => {
+    setAdding(false)
+    if (id) recompose([...c.families.map((f) => ({ id: f.id, w: f.w })), { id, w: 0.25 }])
+  }
+  const openAdd = async () => {
+    setAdding(true)
+    if (!all) setAll((await composeFamilies())?.families ?? [])
+  }
+  const domains = [...new Set((all ?? []).map((f) => f.domain))]
+  return (
+    <div className="read-as">
+      <small className="sc-sub">Read as</small>
+      <div className="read-as-chips" role="group" aria-label="The kinds of situation this scenario is read as">
+        {c.families.map((f) => (
+          <span key={f.id} className="lens-chip" title={`${f.domain}. ${Math.round(f.w * 100)}% of how this scenario is read.`}>
+            {f.name} <small>{Math.round(f.w * 100)}%</small>
+            {c.families.length > 1 && (
+              <button aria-label={`Stop reading it as ${f.name}`} disabled={busy} onClick={() => remove(f.id)}>×</button>
+            )}
+          </span>
+        ))}
+        {c.families.length < 4 && !adding && (
+          <button className="chip" disabled={busy} onClick={openAdd}>+ Add a lens</button>
+        )}
+        {adding && (
+          <select className="text" autoFocus aria-label="Add a lens" defaultValue="" onChange={(e) => add(e.target.value)} onBlur={() => setAdding(false)}>
+            <option value="">{all ? 'Choose a kind of situation…' : 'Loading…'}</option>
+            {domains.map((d) => (
+              <optgroup key={d} label={d}>
+                {all.filter((f) => f.domain === d && !c.families.some((x) => x.id === f.id)).map((f) => (
+                  <option key={f.id} value={f.id}>{f.name}</option>
+                ))}
+              </optgroup>
+            ))}
+          </select>
+        )}
+      </div>
+      <small className="note">
+        Each lens brings what usually matters, the variables that drive it, its own endings and its risk patterns, blended for this scenario.{' '}
+        <button className="link small" onClick={() => onScenario((sc) => ({ ...sc, composite: null, weights: null }))}>Use a basic type instead</button>
+      </small>
     </div>
   )
 }
@@ -2836,6 +2935,7 @@ function VariablesPanel({ guest, weights, view, onView, values, onChange, groups
           {editWords && <small className="note">Rename any variable, its slider ends, or any event so they describe your situation.</small>}
           <Directions scenario={scenario} onScenario={onScenario} />
           <Adversity scenario={scenario} onScenario={onScenario} />
+          {scenario.composite?.groups ? <ReadAs scenario={scenario} onScenario={onScenario} /> : <>
           <small className="sc-sub">What kind of decision is it?</small>
           <div className="pills sc-types" role="group" aria-label="Scenario type">
             {SCENARIO_TYPES.map((t) => (
@@ -2872,6 +2972,7 @@ function VariablesPanel({ guest, weights, view, onView, values, onChange, groups
             ) : null
           })()}
           <small className="note">{words.type.blurb} The variables below change with the type. Switch off any that do not apply, or add your own at the bottom.</small>
+          </>}
         </section>
       )}
       <WhatMatters words={words} weights={weights} custom={Boolean(scenario.weights)} onScenario={onScenario} hasDirections={(scenario.directions ?? []).some((d) => d.label.trim())} view={view} onView={onView} />
@@ -3262,7 +3363,7 @@ function Splitter({ side, at, width, scale = 1, limits, onResize, onReset }) {
   )
 }
 
-function RealityPanel({ sameTraits, metric, tree, seed, nodeId, focusId, onSelect, onDrill, onUp, onFork, onEditFork, onRemoveFork, onHide, phone, savedGoal, onSave, onPlan, planItem, onPin, onUpdateItem, onWorkspace }) {
+function RealityPanel({ composite, sameTraits, metric, tree, seed, nodeId, focusId, onSelect, onDrill, onUp, onFork, onEditFork, onRemoveFork, onHide, phone, savedGoal, onSave, onPlan, planItem, onPin, onUpdateItem, onWorkspace }) {
   const n = tree.nodes[nodeId]
   const a = ARCHETYPES[n.archetype]
   const story = pathTo(tree, nodeId).slice(1).map((id) => tree.nodes[id])
@@ -3366,6 +3467,11 @@ function RealityPanel({ sameTraits, metric, tree, seed, nodeId, focusId, onSelec
         <Stat label="Stress" value={n.state.stress.toFixed(0)} bar={n.state.stress} color="#ff4d5e" />
         <Stat label="Energy" value={n.state.energy.toFixed(0)} bar={n.state.energy} color="#ffc53d" />
         <Stat label="Runway" value={`${Math.max(0, n.state.runway).toFixed(0)} mo`} />
+        {[['trust', 'Trust', '#7aa2ff'], ['control', 'Control', '#c792ea'], ['standing', 'Standing', '#f78c6c']]
+          .filter(([k]) => composite?.weights?.[k] > 0 && n.state[k] != null)
+          .map(([k, generic, color]) => (
+            <Stat key={k} label={composite.criteria?.[k] ?? generic} value={n.state[k].toFixed(0)} bar={n.state[k]} color={color} />
+          ))}
       </div>
       {n.strain && (
         <p className="strain">
@@ -3373,6 +3479,19 @@ function RealityPanel({ sameTraits, metric, tree, seed, nodeId, focusId, onSelec
         </p>
       )}
       <blockquote>{a.reflection}</blockquote>
+      {composite?.families?.length > 1 && n.depth > 0 && (
+        <div className="lens-read">
+          <small className="sc-sub">Through each lens</small>
+          {composite.families.map((f) => {
+            const k = lensShape(n.state, n.t, composite.lens.find((l) => l.id === f.id)?.rules ?? {})
+            return (
+              <p key={f.id}>
+                <i style={{ background: ARCHETYPES[k].color }} /><span className="muted">{f.name}</span> <b>{f.outcomes[k]}</b>
+              </p>
+            )
+          })}
+        </div>
+      )}
       {!isLeaf && <section>
         <h3>Odds at {horizonLabel(tree.horizon)} from here</h3>
         <p className="muted small">
@@ -3652,6 +3771,9 @@ const LOOK = {
   calm: [['terrain', 'where pressure tips you over a cliff'], ['lanes', 'what leads to burnout'], ['coral', 'the dead ends to avoid']],
   energy: [['coral', 'where futures break down'], ['lanes', 'what leads to burnout']],
   security: [['terrain', 'how much pressure your plan can take'], ['cone', 'how bad the downside gets'], ['coral', 'the dead ends to avoid']],
+  trust: [['mindmap', 'the storylines where trust holds'], ['coral', 'where relationships break down']],
+  control: [['hourglass', 'which first move keeps your options open'], ['terrain', 'where pressure takes control away']],
+  standing: [['galaxy', 'the rare standout outcomes'], ['mindmap', 'the storylines that build your name']],
 }
 const VIEW_NAME = Object.fromEntries(VIEWS.map(([k, n]) => [k, n]))
 
@@ -3666,16 +3788,16 @@ function WhatMatters({ words, weights, custom, onScenario, hasDirections, view, 
     <section className="values" title="Every reality gets a score out of 100 from these. A future ends well for you when it scores 60 or more.">
       <div className="var-head">
         <label>What matters to you</label>
-        <small>{custom ? 'Your weights' : `Usual for ${words.type.name.toLowerCase()}`}</small>
+        <small>{custom ? 'Your weights' : words.type.id === 'composite' ? 'Usual for situations like this' : `Usual for ${words.type.name.toLowerCase()}`}</small>
         <InputTag tag="priority" />
       </div>
-      {CRITERIA.map(([k, label]) => (
+      {CRITERIA.filter(([k]) => words.type.id === 'composite' || !['trust', 'control', 'standing'].includes(k) || weights[k] > 0).map(([k, generic]) => { const label = words.type.criteria?.[k] ?? generic; return (
         <div className="value-row" key={k}>
           <span>{k === 'money' ? words.metric : label}</span>
           <input type="range" min={0} max={100} step={5} value={weights[k]} onChange={(e) => set(k, Number(e.target.value))} aria-label={`How much ${k === 'money' ? words.metric : label} matters`} />
           <output>{Math.round((100 * weights[k]) / total)}%</output>
         </div>
-      ))}
+      ) })}
       {custom && (
         <button className="link small" onClick={() => onScenario((sc) => ({ ...sc, weights: null }))}>
           Back to the usual weights

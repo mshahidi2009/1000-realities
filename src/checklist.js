@@ -157,7 +157,9 @@ function makeDefense(tree, ids, start) {
     const key = n.event?.id ?? id
     if (seen.has(key)) return // guarding against it once covers it
     seen.add(key)
-    const g = GUARD[key]
+    // The scenario's own risk pattern for this event, if its families know one.
+    const r = tree.risks?.find((x) => x.event === key)
+    const g = r ? [r.prevent, r.sign, r.response] : GUARD[key]
     const prevT = i === 0 ? 0 : tree.nodes[ids[i - 1]].t
     // Get ahead of it: due halfway to the moment it could happen.
     const from = at(t0, i === 0 ? 0 : prevT * 0.5)

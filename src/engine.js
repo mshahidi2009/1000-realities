@@ -89,8 +89,12 @@ export const ARCHETYPE_ORDER = ['breakout', 'steady', 'freedom', 'pivot', 'stall
 // Each decision type names the six endings in its own words. The names live on
 // ARCHETYPES so every view picks them up; this swaps them in (and back out).
 const DEFAULT_NAMES = Object.fromEntries(Object.entries(ARCHETYPES).map(([k, a]) => [k, a.name]))
-export function setOutcomeNames(names = {}) {
-  for (const k of Object.keys(ARCHETYPES)) ARCHETYPES[k].name = names[k] ?? DEFAULT_NAMES[k]
+const DEFAULT_REFLECTIONS = Object.fromEntries(Object.entries(ARCHETYPES).map(([k, a]) => [k, a.reflection]))
+export function setOutcomeNames(names = {}, reflections = {}) {
+  for (const k of Object.keys(ARCHETYPES)) {
+    ARCHETYPES[k].name = names[k] ?? DEFAULT_NAMES[k]
+    ARCHETYPES[k].reflection = reflections[k] ?? DEFAULT_REFLECTIONS[k]
+  }
 }
 
 // ---------- what matters to you ----------
@@ -103,7 +107,12 @@ export const CRITERIA = [
   ['calm', 'Low stress'],
   ['energy', 'Energy and health'],
   ['security', 'Security (runway)'],
+  ['trust', 'Trust and relationships'],
+  ['control', 'Control and autonomy'],
+  ['standing', 'Standing and reputation'],
 ]
+// Measures the scenario families added. A scenario that doesn't weigh them scores as before.
+const LATER_CRITERIA = new Set(['trust', 'control', 'standing'])
 export const GOOD_SCORE = 60
 export function criteriaOf(s, t) {
   return {
@@ -116,6 +125,9 @@ export function criteriaOf(s, t) {
     calm: clamp((80 - s.stress) / 60, 0, 1),
     energy: clamp((s.energy - 20) / 60, 0, 1),
     security: clamp(s.runway / 24, 0, 1),
+    trust: clamp(((s.trust ?? 50) - 20) / 60, 0, 1),
+    control: clamp(((s.control ?? 50) - 20) / 60, 0, 1),
+    standing: clamp(((s.standing ?? 50) - 20) / 60, 0, 1),
   }
 }
 export function scoreOf(s, t, w) {
@@ -123,7 +135,7 @@ export function scoreOf(s, t, w) {
   let tot = 0
   let sum = 0
   for (const [k] of CRITERIA) {
-    const wk = Math.max(0, w?.[k] ?? 20)
+    const wk = Math.max(0, w?.[k] ?? (LATER_CRITERIA.has(k) ? 0 : 20))
     tot += wk
     sum += wk * c[k]
   }
@@ -315,6 +327,28 @@ function rules(s, v, t, r, note) {
   }
 }
 
+// What each event does to the families' measures. No randomness, so the draws, and every
+// map grown before these measures existed, stay exactly as they were.
+const SHIFTS = {
+  steady: { trust: 2, standing: 1 }, flagship: { trust: 6, standing: 8, control: -3 }, viral: { standing: 12 },
+  intro: { trust: 5, standing: 5 }, priceWar: { standing: -4, control: -3 }, copycat: { standing: -6 },
+  incumbent: { standing: -6, control: -4 }, platform: { control: -12 }, compliance: { control: -6 },
+  aiBoost: { control: 4 }, obsolete: { standing: -12 }, pivot: { control: 6, trust: -4, standing: -4 },
+  capitalDry: { control: -6, trust: -3 }, easyMoney: { control: -8 }, health: { control: -4 },
+  keyLoss: { trust: -14 }, moonWin: { standing: 12, control: 4 }, moonLoss: { standing: -10, trust: -8, control: -8 },
+  compound: { trust: 5, standing: 3 }, inflection: { standing: 6 }, squeeze: { control: -4, trust: -2 },
+  recalibrate: { trust: 4, control: 5 }, commitment: { trust: 6, control: -3 },
+}
+function shift(s, id, v) {
+  const d = v.__shifts?.[id] ?? SHIFTS[id]
+  if (!d) return
+  for (const k of ['trust', 'control', 'standing']) if (d[k]) s[k] = clamp((s[k] ?? 50) + d[k], 0, 100)
+}
+function applyEvent(e, s, v, r, note) {
+  e.apply(s, v, r, note)
+  shift(s, e.id, v)
+}
+
 function settle(s) {
   s.stress = clamp(s.stress, 0, 100)
   s.energy = clamp(s.energy, 0, 100)
@@ -331,7 +365,34 @@ function settle(s) {
 // The ending a reality shows. A breakdown comes first. A reality that is both a big
 // earner and calm and fulfilled is called whichever of the two the user weighs more,
 // and a pivot that has landed well counts as that good ending, not as a pivot.
+// One scenario family's reading of a reality: the shape it gives this ending, by its own
+// rules. A rule is [measure, '>=' or '<', 0..1] on the measures above.
+const meets = (c, [k, op, x]) => (op === '<' ? c[k] < x : c[k] >= x)
+export function lensShape(s, t, lens) {
+  if (s.broken) return 'collapse'
+  const c = criteriaOf(s, t)
+  if (lens.collapse?.some((r) => meets(c, r))) return 'collapse'
+  if (lens.breakout && lens.breakout.every((r) => meets(c, r))) return 'breakout'
+  if (lens.freedom && lens.freedom.every((r) => meets(c, r))) return 'freedom'
+  if (s.pivoted) return 'pivot'
+  if (lens.steady && lens.steady.every((r) => meets(c, r))) return 'steady'
+  return 'stall'
+}
+// Composite scenarios: every family judges the reality through its lens, and the ending is
+// their weighted verdict. A family that sees it broken counts half as much again.
+export function lensVerdict(s, t, lenses) {
+  const votes = {}
+  for (const l of lenses) {
+    const k = lensShape(s, t, l.rules)
+    votes[k] = (votes[k] ?? 0) + l.w * (k === 'collapse' ? 1.5 : 1)
+  }
+  let best = 'stall'
+  for (const k of ARCHETYPE_ORDER) if ((votes[k] ?? 0) > (votes[best] ?? 0)) best = k
+  return best
+}
+
 export function archetypeOf(s, t, v) {
+  if (v?.__lens?.length) return lensVerdict(s, t, v.__lens)
   if (s.broken) return 'collapse'
   const big = s.wealth >= 2.4 * Math.exp(0.1 * t)
   const free = s.fulfil >= 62 && s.stress <= 48
@@ -351,7 +412,8 @@ function eventWeights(v, s, t, skip) {
   const boost = riskBoost(v, t)
   return EVENTS.map((e) => {
     const w = e.needs?.some((k) => off.includes(k)) || skip?.includes(e.id) || v.__noEvents?.includes(e.id) ? 0 : Math.max(0, e.w(v, s, t))
-    return { e, w: boost && HARM.has(e.id) ? w * (1 + 1.6 * boost) : w }
+    const fam = v.__boost?.[e.id] ?? 1 // a family's risk pattern makes its events likelier
+    return { e, w: (boost && HARM.has(e.id) ? w * (1 + 1.6 * boost) : w) * fam }
   }).filter((x) => x.w > 0.001)
 }
 
@@ -432,6 +494,10 @@ function initialState(v) {
     stress: clamp(30 + (1 - v.energy) * 20 - v.runway * 10, 0, 100),
     energy: 30 + v.energy * 70,
     runway: v.runway * 24,
+    // Measures the scenario families read: relationships, how much is in your hands, standing.
+    trust: 35 + v.social * 40,
+    control: 70 - (typeof v.platform === 'number' ? v.platform : 0) * 40,
+    standing: 35 + (typeof v.moat === 'number' ? v.moat : 0) * 40,
     pivoted: false,
     disrupted: false,
     recalibrated: false,
@@ -594,7 +660,7 @@ export function grow(vars, seed, forks = {}, horizon = HORIZON.def, words = {}, 
       const note = (label, text) => childNotes.push({ label: words.notes?.[label] ?? label, text })
       drift(s, v, dt, t)
       adversityNotes(v, STEPS[depth], t, note)
-      e.apply(s, v, cr, note)
+      applyEvent(e, s, v, cr, note)
       rules(s, v, t, cr, note)
       for (const m of due(ctx.ms, STEPS[depth], t)) applyMilestone(s, m, t, note)
       settle(s)
@@ -610,7 +676,7 @@ export function grow(vars, seed, forks = {}, horizon = HORIZON.def, words = {}, 
   const v0 = normalise(vars)
   visit(rootId, null, 0, initialState(v0), vars, false, 1, 1, null, [], 1, 1, null)
   const leaves = Object.values(nodes).filter((n) => n.children.length === 0).length
-  return { rootId, nodes, steps: STEPS, labels, horizon, milestones, plan, leaves, directions: directions.map((d) => d.label) }
+  return { rootId, nodes, steps: STEPS, labels, horizon, milestones, plan, leaves, directions: directions.map((d) => d.label), ...(words.type?.risks?.length ? { risks: words.type.risks } : {}) }
 }
 
 // ---------- helpers for the views ----------
@@ -678,7 +744,7 @@ export function simulate(tree, nodeId, seed, runs = 2000) {
         let i = 0
         while (i < pool.length - 1 && roll > pool[i].w) roll -= pool[i++].w
         drift(s, v, t - steps[d - 1], t)
-        pool[i].e.apply(s, v, r, noop)
+        applyEvent(pool[i].e, s, v, r, noop)
         rules(s, v, t, r, noop)
         for (const m of due(ms, steps[d - 1], t)) applyMilestone(s, m, t, noop)
         settle(s)
@@ -756,7 +822,7 @@ export function causalWeb(values, horizon, varDefs, words = {}, toLevers = (x) =
 
   for (const e of EVENTS) {
     const s = { ...base }
-    e.apply(s, v, () => 0.5, () => {})
+    applyEvent(e, s, v, () => 0.5, () => {})
     const eff = {
       wealth: Math.log(s.wealth / base.wealth) / 0.08,
       stress: (s.stress - base.stress) / 4,
@@ -853,7 +919,7 @@ export function trajectories({ levers, mix, state, t0 = 0, horizon, seed, runs =
         let roll = r() * pool.reduce((a, x) => a + x.w, 0)
         let j = 0
         while (j < pool.length - 1 && roll > pool[j].w) roll -= pool[j++].w
-        pool[j].e.apply(st, v, r, noop)
+        applyEvent(pool[j].e, st, v, r, noop)
         ev.push([pool[j].e.id, i])
       }
       rules(st, v, t, r, noop)
@@ -951,7 +1017,7 @@ export function sensitivity({ levers, state, t0 = 0, horizon, seed, runs = 120, 
         let roll = r() * pool.reduce((a, x) => a + x.w, 0)
         let j = 0
         while (j < pool.length - 1 && roll > pool[j].w) roll -= pool[j++].w
-        pool[j].e.apply(st, v, r, noop)
+        applyEvent(pool[j].e, st, v, r, noop)
       }
       rules(st, v, t, r, noop)
       for (const m of due(milestones, times[i - 1], t)) applyMilestone(st, m, t, noop)

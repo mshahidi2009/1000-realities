@@ -925,3 +925,17 @@ button.cls-chip { cursor: pointer; min-height: 0; }
 .ws-signout button.danger { background: #2a1218; border-color: #6b2632; color: #ffb3bb; }
 .ws-signout.ask p { margin: 0; font-size: 12px; line-height: 1.45; color: #c6cddb; }
 .ws-foot.phone { margin-top: 28px; padding: 16px 0 8px; border-top: 1px solid #1d2438; }
+
+/* Scenario families: the lenses a scenario is read through */
+.read-as { display: grid; gap: 6px; }
+.read-as-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.lens-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 6px 4px 10px; border-radius: 999px; border: 1px solid rgba(111, 207, 151, 0.45); background: rgba(111, 207, 151, 0.1); font-size: 12.5px; }
+.lens-chip small { opacity: 0.65; }
+.lens-chip button { border: 0; background: transparent; color: inherit; opacity: 0.6; cursor: pointer; font-size: 14px; line-height: 1; padding: 0 2px; }
+.lens-chip button:hover { opacity: 1; }
+.read-as select { max-width: 260px; }
+.lens-read { margin: 10px 0; display: grid; gap: 4px; }
+.lens-read p { margin: 0; font-size: 13px; line-height: 1.4; }
+.lens-read p span::after { content: ' · '; }
+.lens-read b { font-weight: 600; }
+.lens-read i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; }

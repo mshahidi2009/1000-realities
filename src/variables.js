@@ -431,7 +431,8 @@ for (const t of SCENARIO_TYPES) {
   t.outcomes = outcomes ?? {}
 }
 // The weights in force: the user's own, or the type's starting ones.
-export const weightsFor = (scenario, type) => ({ ...type.weights, ...(scenario?.weights ?? {}) })
+const NO_WEIGHTS = { money: 0, fulfil: 0, calm: 0, energy: 0, security: 0, trust: 0, control: 0, standing: 0 }
+export const weightsFor = (scenario, type) => ({ ...NO_WEIGHTS, ...type.weights, ...(scenario?.weights ?? {}) })
 
 // Guess the kind of decision from how the user describes it.
 const TYPE_WORDS = [
@@ -544,8 +545,32 @@ const withDrives = (v) =>
 
 // All the words and variables for one scenario: its type's set, then the
 // user's own wording, switches and extra variables on top.
+// A composite scenario: the blend of scenario families the server put together for it.
+// It plays the part of a type, with its own variables, endings, measures and risks.
+export function compositeType(c) {
+  return {
+    id: 'composite',
+    name: c.families.map((f) => f.name).join(' · '),
+    blurb: '',
+    metric: c.metric ?? 'Value',
+    groups: c.groups,
+    events: c.events ?? {},
+    weights: c.weights,
+    outcomes: Object.fromEntries(Object.entries(c.outcomes ?? {}).map(([k, o]) => [k, o.name])),
+    reflections: Object.fromEntries(Object.entries(c.outcomes ?? {}).map(([k, o]) => [k, o.text])),
+    criteria: c.criteria ?? {},
+    lens: c.lens,
+    boost: c.boost ?? {},
+    fixed: c.fixed ?? {},
+    risks: c.risks ?? [],
+    families: c.families,
+    notes: {},
+    traps: {},
+  }
+}
+
 export function resolveWords(scenario, baseEvents) {
-  const type = SCENARIO_TYPES.find((t) => t.id === scenario?.type) ?? SCENARIO_TYPES[0]
+  const type = scenario?.composite?.groups ? compositeType(scenario.composite) : SCENARIO_TYPES.find((t) => t.id === scenario?.type) ?? SCENARIO_TYPES[0]
   const custom = scenario?.custom ?? {}
   const off = scenario?.off ?? {}
   const fit = (v) => {
@@ -605,6 +630,15 @@ export function toLevers(words, values) {
     }
   }
   for (const [lever, s] of Object.entries(sum)) out[lever] = Math.max(0, Math.min(100, 50 + s))
+  // A composite scenario: levers its families set outright, its lenses and its risk patterns.
+  const t = words.type ?? {}
+  for (const [lever, x] of Object.entries(t.fixed ?? {})) {
+    if (driven.has(lever) || !(lever in LEVERS)) continue
+    out[lever] = x
+    driven.add(lever)
+  }
+  if (t.lens?.length) out.__lens = t.lens
+  if (t.boost && Object.keys(t.boost).length) out.__boost = t.boost
   out.__off = Object.keys(LEVERS).filter((k) => !driven.has(k))
   if (words.offEvents?.length) out.__noEvents = words.offEvents
   return out

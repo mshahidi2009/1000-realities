@@ -180,7 +180,8 @@ export function cleanReading(r, horizonMax = 30) {
   const events = Array.isArray(r.events)
     ? Object.fromEntries(r.events.filter((e) => typeof e?.id === 'string' && str(e.label)).map((e) => [e.id, { label: str(e.label, 70), text: str(e.text, 120), off: e.applies === false && !KEEP.includes(e.id) }]))
     : null
-  const f = { source: 'claude', type: str(r.type, 20) || null, directions, milestones, adversity, horizon, events, signals: {} }
+  const composite = r.composite?.groups && r.composite?.families?.length ? r.composite : null
+  const f = { source: 'claude', type: str(r.type, 20) || null, directions, milestones, adversity, horizon, events, composite, signals: {} }
   const view = Object.keys(LAYOUT_FIT).includes(r.layout) ? r.layout : null
   return { ...f, layout: view ? { view, reason: str(r.layout_reason, 160) || LAYOUT_FIT[view](f) } : null }
 }
