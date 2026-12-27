@@ -1,3 +1,4 @@
+import { HERE } from './native.js'
 import { useEffect, useMemo, useState } from 'react'
 import { ARCHETYPES, GOOD_SCORE, horizonLabel } from './engine.js'
 import { analyzePath, leverEffects, testLevers } from './plan.js'
@@ -294,7 +295,7 @@ export default function PlanCanvas({ tree, seed, goal, goalOptions, onGoal, plan
         <section className="plan-box notes">
           <h2>Notes</h2>
           <textarea rows={4} value={plan.notes} placeholder="Anything else about this plan" onChange={(e) => onPlan((p) => ({ ...p, notes: e.target.value }))} />
-          <p className="muted small">{saved ? 'Saved on this device as you type.' : 'Your plan is saved to Saved as soon as you start writing.'}</p>
+          <p className="muted small">{saved ? `Saved ${HERE} as you type.` : 'Your plan is saved to Saved as soon as you start writing.'}</p>
         </section>
       </div>
     </div>

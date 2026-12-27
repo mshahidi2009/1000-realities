@@ -6,6 +6,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ARCHETYPES, NODE_CLASSES } from './engine.js'
 import { listWorkspace, updateEnvironment } from './cloud.js'
 import { progress, shortDate, PLAN_TYPES, plansOf, attention, health, HEALTH, dueState, daysAgo, toCalendar } from './checklist.js'
+import { HERE } from './native.js'
 import { withKeys } from './saved.js'
 
 const PAGES = [
@@ -85,7 +86,7 @@ export default function Workspace({ phone, env, liveSaved, user, onClose, onOpen
     <>
       {page === 'overview' && (
         <>
-          <Head eyebrow="My workspace" title="Overview" text={`Everything you keep ${local ? 'on this device' : 'in your account'}. Act on a plan, revisit a reality you saved, or go back to modeling.`} />
+          <Head eyebrow="My workspace" title="Overview" text={`Everything you keep ${local ? HERE : 'in your account'}. Act on a plan, revisit a reality you saved, or go back to modeling.`} />
           <section className="ws-card ws-session">
             <div>
               <span className="ws-eyebrow">Modeling session</span>
@@ -656,7 +657,7 @@ export function Checklist({ steps, onToggle, onDoing }) {
 function LocalNote({ onSignIn }) {
   return (
     <>
-      Saved on this device only
+      Saved {HERE} only
       {onSignIn && (
         <div className="ws-signout">
           <button onClick={onSignIn}>Sign up or log in</button>

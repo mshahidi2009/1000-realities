@@ -1,3 +1,4 @@
+import { HERE } from './native.js'
 import { ARCHETYPES, ARCHETYPE_ORDER } from './engine.js'
 
 const pct = (p) => (p >= 0.1 ? `${(p * 100).toFixed(0)}%` : p >= 0.001 ? `${(p * 100).toFixed(1)}%` : `${(p * 100).toFixed(2)}%`)
@@ -59,7 +60,7 @@ export default function SavedPanel({ items, currentKey, phone, onOpen, onPlan, o
         ))
       )}
       {phone && items.length > 0 && <p className="muted small">Plans open on a computer, where there's room for the whole path.</p>}
-      <p className="muted small saved-foot">Saved with this map.</p>
+      <p className="muted small saved-foot">Saved {HERE} only.</p>
     </aside>
   )
 }

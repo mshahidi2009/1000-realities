@@ -4,3 +4,5 @@
 export const isNative = Boolean(window.Capacitor?.isNativePlatform?.())
 export const SITE = isNative ? 'https://www.1000-realities.com' : window.location.origin
 export const site = (path) => (isNative ? SITE + path : path)
+// Where work without an account is kept, in words.
+export const HERE = isNative ? 'on this device' : 'in this browser'

@@ -40,7 +40,7 @@ import { signOutAndClear } from './auth.js'
 import { accountsAvailable, createEnvironment, getEnvironment, listEnvironments, updateEnvironment, cleanName } from './cloud.js'
 import { readStory, cleanReading, storyKey, STORY_MAX } from './reader.js'
 import { hasAiConsent, setAiConsent } from './consent.js'
-import { site } from './native.js'
+import { HERE, isNative, site } from './native.js'
 import {
   DIRECTION_TRAITS,
   DIR_COLORS,
@@ -428,10 +428,10 @@ export default function App({ user, onSignIn }) {
   const [showAccount, setShowAccount] = useState(false)
   const [accountNotice, setAccountNotice] = useState('')
   // Saving is what an account is for. The item is kept in this browser either way, so backing out loses nothing.
-  // Offered once a visit, so it never gets in the way; the save bar and the account button are always there.
+  // In the iPhone app, offered once a visit, so it never gets in the way; the save bar and the account button are always there.
   const asked = useRef(false)
   const askToSave = () => {
-    if (user !== null || !accountsAvailable || asked.current) return
+    if (user !== null || !accountsAvailable || (isNative && asked.current)) return
     asked.current = true
     onSignIn('save')
   }
@@ -630,6 +630,7 @@ export default function App({ user, onSignIn }) {
 
   // ---------- the account workspace ----------
   const [showWorkspace, setShowWorkspace] = useState(false)
+  const hasWorkspace = Boolean(user) || isNative // the iPhone app has it without an account too
   const afterOpen = useRef(null) // something to show once another environment is on the map
 
   // Put the map back to the settings something was saved with. Keeps the settings you had, to go back to.
@@ -1788,7 +1789,7 @@ export default function App({ user, onSignIn }) {
               ★ Saved{savedItems.length ? ` · ${savedItems.length}` : ''}
             </button>
           )}
-          {!phone && (
+          {!phone && hasWorkspace && (
             <button className="chip workspace-chip" onClick={() => { setShowSaved(false); setShowAccount(false); setShowWorkspace(true) }} title="Your plans, saved realities and environments">
               ▦ Workspace
             </button>
@@ -2157,7 +2158,7 @@ export default function App({ user, onSignIn }) {
         })()}
         onPin={(plan) => pinPlan({ kind: 'reality', id: selected }, plan)}
         onUpdateItem={updateItem}
-        onWorkspace={() => setShowWorkspace(true)}
+        onWorkspace={hasWorkspace ? () => setShowWorkspace(true) : null}
       />
       ) : (
         <div />
@@ -2206,7 +2207,7 @@ export default function App({ user, onSignIn }) {
             ['map', '◎', 'Map', () => { setShowVars(false); setShowDetails(false); setMoreOpen(false); setShowSaved(false) }],
             ['inputs', '☰', 'Inputs', () => { setMoreOpen(false); setShowSaved(false); if (showVars) setShowVars(false); else openVars() }],
             ['reality', '◆', 'Reality', () => { setMoreOpen(false); setShowSaved(false); if (showDetails) setShowDetails(false); else openDetails() }],
-            ['workspace', '▦', 'Workspace', () => { setMoreOpen(false); setShowSaved(false); setShowWorkspace(true) }],
+            ...(hasWorkspace ? [['workspace', '▦', 'Workspace', () => { setMoreOpen(false); setShowSaved(false); setShowWorkspace(true) }]] : []),
             ['more', '⋯', 'More', () => { setShowVars(false); setShowDetails(false); setShowSaved(false); setMoreOpen((o) => !o) }],
           ].map(([id, icon, label, act]) => {
             const go = () => {
@@ -3303,11 +3304,11 @@ function SaveBar({ save, scenario }) {
     setFlash(true)
   }
   const { state, envName } = save
-  if (state === 'local') return <div className="save-bar"><span className="save-what">✓ Saved on this device</span></div>
+  if (state === 'local') return <div className="save-bar"><span className="save-what">✓ Saved {HERE}</span></div>
   if (state === 'signed-out')
     return (
       <div className="save-bar">
-        <span className="save-what">Saved on this device only</span>
+        <span className="save-what">Saved {HERE} only</span>
         <button className="primary" onClick={save.onSignIn}>Sign up to save</button>
       </div>
     )

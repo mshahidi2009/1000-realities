@@ -2,6 +2,7 @@ import { Suspense, lazy, useEffect, useRef, useState } from 'react'
 import { checkCode, hasAgreed, linkResult, recordAgreement, sendCode, signOut, signOutAndClear, workCleared } from './auth.js'
 import { supabase } from './cloud.js'
 import { setConsentUser } from './consent.js'
+import { HERE, isNative } from './native.js'
 import { LegalDialog } from './Legal.jsx'
 import './auth.css'
 
@@ -113,7 +114,7 @@ function startsOnMap() {
   }
 }
 
-// The front door: what this is, and one button into the map. No account needed.
+// The iPhone app's front door (the website opens on the map): what this is, and one button into the map. No account needed.
 function Home({ onEnter, onLogIn }) {
   const [reading, setReading] = useState(null)
   return (
@@ -209,7 +210,7 @@ function SignIn({ linkError, reason, onClose }) {
       {reason === 'save' ? (
         <>
           <h1>Sign up to save your work.</h1>
-          <p className="auth-lede">Your map and saved realities go into your account, on any device. Until then, they stay on this device only.</p>
+          <p className="auth-lede">Your map and saved realities go into your account, on any device. Until then, they stay {HERE} only.</p>
         </>
       ) : (
         <h1>One decision, a thousand ways it could go.</h1>
@@ -287,7 +288,7 @@ export default function AuthGate() {
   const [answer, setAnswer] = useState({ id: null, is: 'checking' }) // checking | yes | no | failed
   const [attempt, setAttempt] = useState(0)
   const [signIn, setSignIn] = useState(null) // null | 'open' | 'save': the sign-up screen, over the map
-  const [home, setHome] = useState(() => !startsOnMap())
+  const [home, setHome] = useState(() => isNative && !startsOnMap())
   const enter = () => {
     try { sessionStorage.setItem(ENTERED, '1') } catch { /* storage unavailable */ }
     setHome(false)

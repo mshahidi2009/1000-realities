@@ -51,7 +51,7 @@ To do (owner):
 - Review notes: paste the text under "Notes for the reviewer" below, and add a demo login for the account features (Apple asks for one whenever an app has accounts; sign-in is by emailed code, so this still needs setting up).
 
 Decided:
-- Nobody needs an account (guideline 5.1.1). The home page has one button into the map; saving, plans and the workspace work without signing up. An account adds syncing across devices and more than one environment. The reviewed app is the same as the released one (guideline 2.3.1 forbids hidden differences).
+- In the iPhone app, nobody needs an account (guideline 5.1.1). The home page has one button into the map; saving, plans and the workspace work without signing up. An account adds syncing across devices and more than one environment. The reviewed app is the same as the released one (guideline 2.3.1 forbids hidden differences). The website still opens on the map and keeps the workspace for accounts.
 
 Notes for the reviewer:
 
