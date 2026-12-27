@@ -1,5 +1,5 @@
 import { Suspense, lazy, useEffect, useRef, useState } from 'react'
-import { checkCode, hasAgreed, linkResult, recordAgreement, sendCode, signOut } from './auth.js'
+import { checkCode, hasAgreed, linkResult, recordAgreement, sendCode, signOut, signOutAndClear, workCleared } from './auth.js'
 import { supabase } from './cloud.js'
 import { setConsentUser } from './consent.js'
 import { LegalDialog } from './Legal.jsx'
@@ -101,7 +101,8 @@ function Screen({ children, reading, onRead }) {
   )
 }
 
-function SignIn({ linkError }) {
+// reason: 'save' when they came here by saving something, otherwise null.
+function SignIn({ linkError, reason, onClose }) {
   const [mode, setMode] = useState('signup')
   const [email, setEmail] = useState('')
   const [terms, setTerms] = useState(false)
@@ -163,6 +164,7 @@ function SignIn({ linkError }) {
         <div className="auth-more">
           <button className="auth-link" disabled={busy || wait > 0} onClick={send}>{wait ? `Send again in ${wait}s` : 'Send again'}</button>
           <button className="auth-link" onClick={() => { setSent(false); setError(null) }}>Use a different email</button>
+          <button className="auth-link" onClick={onClose}>Back to the map</button>
         </div>
       </Screen>
     )
@@ -170,7 +172,14 @@ function SignIn({ linkError }) {
 
   return (
     <Screen reading={reading} onRead={setReading}>
-      <h1>One decision, a thousand ways it could go.</h1>
+      {reason === 'save' ? (
+        <>
+          <h1>Sign up to save your work.</h1>
+          <p className="auth-lede">Your map and saved realities go into your account, on any device. Until then, they stay in this browser only.</p>
+        </>
+      ) : (
+        <h1>One decision, a thousand ways it could go.</h1>
+      )}
       <div className="auth-modes" role="group" aria-label="Sign up or log in">
         <button type="button" aria-pressed={signUp} onClick={() => pick('signup')}>Sign up</button>
         <button type="button" aria-pressed={!signUp} onClick={() => pick('login')}>Log in</button>
@@ -191,18 +200,21 @@ function SignIn({ linkError }) {
         <button className="auth-go" disabled={busy}>{busy ? 'Sending…' : 'Email me a code'}</button>
         <p className="auth-note">No password needed. The email has a one-time code and a one-time link; use whichever is easier.</p>
       </form>
-      {!signUp && (
-        <div className="auth-more">
-          <button className="auth-link" onClick={() => setReading('terms')}>User Agreement</button>
-          <button className="auth-link" onClick={() => setReading('privacy')}>Privacy Policy</button>
-        </div>
-      )}
+      <div className="auth-more">
+        <button className="auth-link" onClick={onClose}>Keep exploring without an account</button>
+        {!signUp && (
+          <>
+            <button className="auth-link" onClick={() => setReading('terms')}>User Agreement</button>
+            <button className="auth-link" onClick={() => setReading('privacy')}>Privacy Policy</button>
+          </>
+        )}
+      </div>
     </Screen>
   )
 }
 
 // For someone signed in without a recorded agreement to the current version.
-function AgreeAgain({ user, onDone }) {
+function AgreeAgain({ user, onDone, onSignOut }) {
   const [terms, setTerms] = useState(false)
   const [privacy, setPrivacy] = useState(false)
   const [reading, setReading] = useState(null)
@@ -229,7 +241,7 @@ function AgreeAgain({ user, onDone }) {
         {failed && <p className="auth-error" role="alert">That wasn't saved. Check your connection and try again.</p>}
         <button className="auth-go" disabled={busy}>{busy ? 'Saving…' : 'Agree and continue'}</button>
       </form>
-      <div className="auth-more"><button className="auth-link" onClick={signOut}>Sign out</button></div>
+      <div className="auth-more"><button className="auth-link" onClick={onSignOut}>Sign out</button></div>
     </Screen>
   )
 }
@@ -240,11 +252,20 @@ export default function AuthGate() {
   // Kept with the user it's about, so one person's agreement never lets the next one in.
   const [answer, setAnswer] = useState({ id: null, is: 'checking' }) // checking | yes | no | failed
   const [attempt, setAttempt] = useState(0)
+  const [signIn, setSignIn] = useState(null) // null | 'open' | 'save': the sign-up screen, over the map
+  const opened = useRef(false) // once the map is up it stays up, so nothing on it is lost while signing in
+  const had = useRef(false)
 
   useEffect(() => {
-    linkResult.then((error) => setLink({ done: true, error }))
+    linkResult.then((error) => {
+      setLink({ done: true, error })
+      if (error) setSignIn('open')
+    })
     if (!supabase) return setUser(null)
     const { data } = supabase.auth.onAuthStateChange((_event, session) => {
+      // Signed out in another tab, which cleared this device: clear this tab too.
+      if (had.current && !session && workCleared()) return window.location.reload()
+      had.current = Boolean(session)
       // Token refreshes bring a new object for the same person; keep the old one so the map isn't disturbed.
       setUser((u) => (u && u.id === session?.user.id ? u : session?.user ?? null))
     })
@@ -252,8 +273,8 @@ export default function AuthGate() {
   }, [])
 
   useEffect(() => {
+    setConsentUser(user?.id)
     if (!user) return
-    setConsentUser(user.id)
     let live = true
     const set = (is) => live && setAnswer({ id: user.id, is })
     set('checking')
@@ -265,23 +286,44 @@ export default function AuthGate() {
   }, [user, attempt])
 
   const agreed = answer.id === user?.id ? answer.is : 'checking'
+  useEffect(() => {
+    if (agreed === 'yes') setSignIn(null)
+  }, [agreed])
   const loading = <div className="auth-wait" role="status">Loading…</div>
 
-  if (user === undefined || (!user && !link.done)) return loading
-  if (!user) return <SignIn linkError={link.error} />
-  if (agreed === 'checking') return loading
-  if (agreed === 'no') return <AgreeAgain user={user} onDone={() => setAnswer({ id: user.id, is: 'yes' })} />
-  if (agreed === 'failed') {
-    return (
+  const known = user !== undefined && (user || link.done)
+  if (!known) return loading
+  if (!user || agreed === 'yes') opened.current = true
+  if (agreed === 'checking' && user && !opened.current) return loading
+  // Someone who came to sign in with work on the map keeps it; otherwise it's the account's own copy, so clear it.
+  const onSignOut = opened.current ? signOut : signOutAndClear
+
+  let screen = null
+  if (!user) screen = signIn && <SignIn linkError={link.error} reason={signIn} onClose={() => { setSignIn(null); setLink({ done: true, error: null }) }} />
+  else if (agreed === 'checking') screen = loading
+  else if (agreed === 'no') screen = <AgreeAgain user={user} onDone={() => setAnswer({ id: user.id, is: 'yes' })} onSignOut={onSignOut} />
+  else if (agreed === 'failed') {
+    screen = (
       <Screen>
         <h1>Couldn't open your account</h1>
         <p className="auth-lede">You're signed in, but we couldn't check your agreements. Check your connection and try again.</p>
         <button className="auth-go" onClick={() => setAttempt((n) => n + 1)}>Try again</button>
-        <div className="auth-more"><button className="auth-link" onClick={signOut}>Sign out</button></div>
+        <div className="auth-more"><button className="auth-link" onClick={onSignOut}>Sign out</button></div>
       </Screen>
     )
   }
   return (
-    <Suspense fallback={loading}><App /></Suspense>
+    <>
+      {opened.current && (
+        <div className="app-under" inert={Boolean(screen)}>
+          <Suspense fallback={loading}>
+            {/* The map only learns who someone is once they've agreed, so nothing syncs before that. */}
+            <App user={!user ? null : agreed === 'yes' ? user : undefined} onSignIn={setSignIn} />
+          </Suspense>
+        </div>
+      )}
+      {/* The map listens for keys on the window; typing here must not reach it. */}
+      {screen && <div className="auth-over" onKeyDown={(e) => e.stopPropagation()}>{screen}</div>}
+    </>
   )
 }

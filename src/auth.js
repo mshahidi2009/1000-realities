@@ -84,6 +84,21 @@ export async function hasAgreed(user) {
 
 export const signOut = () => supabase.auth.signOut({ scope: 'local' })
 
+// The work kept in this browser: the map, saved items, which environment is open, and past AI readings.
+const WORK = ['v1', 'saved:v1', 'env:v1', 'readings:v1'].map((k) => `1000-realities:${k}`)
+export const workCleared = () => {
+  try { return !localStorage.getItem(WORK[0]) } catch { return false }
+}
+
+// Signs out and takes this person's work off the device, so the next visitor starts fresh.
+export async function signOutAndClear() {
+  try {
+    for (const k of WORK) localStorage.removeItem(k)
+  } catch { /* storage unavailable */ }
+  await signOut()
+  window.location.replace('/')
+}
+
 export async function deleteAccount() {
   const { error } = await supabase.rpc('delete_my_account')
   if (error) throw error

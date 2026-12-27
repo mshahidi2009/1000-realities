@@ -1,11 +1,11 @@
 import { useState } from 'react'
-import { deleteAccount, signOut } from './auth.js'
+import { deleteAccount } from './auth.js'
 import { hasAiConsent, setAiConsent } from './consent.js'
 import { site } from './native.js'
 
 // Sign out, the legal pages, and deleting the account for good.
-export default function AccountSection({ email }) {
-  const [step, setStep] = useState('idle') // idle | confirm | deleting | failed
+export default function AccountSection({ email, onSignOut }) {
+  const [step, setStep] = useState('idle') // idle | leave | confirm | deleting | failed
   const [aiOk, setAiOk] = useState(hasAiConsent)
   const remove = async () => {
     setStep('deleting')
@@ -20,7 +20,7 @@ export default function AccountSection({ email }) {
       <small className="muted">Signed in as {email}</small>
       {step === 'idle' ? (
         <div className="account-links">
-          <button className="link" onClick={signOut}>Sign out</button>
+          <button className="link" onClick={async () => { if ((await onSignOut()) === 'unsaved') setStep('leave') }}>Sign out</button>
           <a className="link" href={site('/terms')} target="_blank" rel="noreferrer">User Agreement</a>
           <a className="link" href={site('/privacy')} target="_blank" rel="noreferrer">Privacy Policy</a>
           <a className="link" href={site('/support')} target="_blank" rel="noreferrer">Help and support</a>
@@ -30,6 +30,12 @@ export default function AccountSection({ email }) {
             </button>
           )}
           <button className="link danger" onClick={() => setStep('confirm')}>Delete account</button>
+        </div>
+      ) : step === 'leave' ? (
+        <div className="account-delete">
+          <p>The map you have open isn't saved to your account. Signing out removes it from this device.</p>
+          <button className="chip danger" onClick={() => onSignOut(true)}>Sign out anyway</button>
+          <button className="chip" onClick={() => setStep('idle')}>Stay signed in</button>
         </div>
       ) : (
         <div className="account-delete">
