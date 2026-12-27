@@ -918,6 +918,10 @@ button.cls-chip { cursor: pointer; min-height: 0; }
 .save-bar.new .save-what b { color: #ffe2b0; }
 .save-btns { display: flex; flex-wrap: wrap; gap: 8px; width: 100%; }
 .save-bar.error .save-what { color: #ff8a95; }
+.save-btns.inline { width: auto; }
+.save-bar button.save-signout { background: none; border-color: transparent; color: #9aa5bd; font-weight: 500; padding: 8px 6px; }
+.save-bar button.save-signout:hover { color: #e8ecf5; }
+.save-bar button.danger { background: #2a1218; border-color: #6b2632; color: #ffb3bb; }
 .app.phone .save-bar { margin: 16px -14px calc(-20px - env(safe-area-inset-bottom)); bottom: calc(-20px - env(safe-area-inset-bottom)); }
 .ws-signout { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 8px; }
 .ws-signout button { padding: 7px 14px; border-radius: 8px; background: #121828; border: 1px solid #2c3550; color: #dfe4ee; font-weight: 600; font-size: 13px; }

@@ -553,10 +553,10 @@ export default function App({ user, onSignIn }) {
     : !user
       ? { state: 'signed-out', onSignIn: () => onSignIn('save') }
       : !env?.id
-        ? { state: 'unsaved', onSave: () => saveNewEnv(scenario.name || 'My environment') }
+        ? { state: 'unsaved', onSave: () => saveNewEnv(scenario.name || 'My environment'), onSignOut: leave }
         : newScenario
-          ? { state: 'new', envName: env.name, onSave: () => saveNewEnv(scenario.name), onReplace: () => pushEnv({ ...env, baseName: '' }) }
-          : { state: sync, envName: env.name, onSave: () => pushEnv(env) }
+          ? { state: 'new', envName: env.name, onSave: () => saveNewEnv(scenario.name), onReplace: () => pushEnv({ ...env, baseName: '' }), onSignOut: leave }
+          : { state: sync, envName: env.name, onSave: () => pushEnv(env), onSignOut: leave }
   const settings = useMemo(() => settingsOf({ vars: committed.vars, forks: committed.forks, seed, horizon: committed.horizon, scenario }), [committed, seed, scenario])
   const currentKey = useMemo(() => settingsKey(settings), [settings])
   // The engine levers for a set of slider values, as the map grows them (optionally for one direction).
@@ -2371,13 +2371,13 @@ function StoryReader({ scenario, onScenario, horizon, onHorizon, onMilestones, v
   // The free reader's families come from the server's library, a moment after typing stops.
   const [freeComp, setFreeComp] = useState(null) // { key, composite }
   useEffect(() => {
-    if (read || story.trim().length < 12 || freeComp?.key === key) return
+    if (read?.composite || story.trim().length < 12 || freeComp?.key === key) return
     const id = setTimeout(async () => {
       const body = await composeFamilies({ text: story })
       setFreeComp({ key, composite: body?.composite ?? null })
     }, 700)
     return () => clearTimeout(id)
-  }, [key, read, story, freeComp?.key])
+  }, [key, read?.composite, story, freeComp?.key])
   const comp = read?.composite ?? (freeComp?.key === key ? freeComp.composite : null)
   const compNew = comp && familyKey(comp) !== familyKey(scenario.composite) ? comp : null
   const useComp = () => onScenario((sc) => ({ ...sc, composite: comp, weights: null }))
@@ -2525,6 +2525,14 @@ function StoryReader({ scenario, onScenario, horizon, onHorizon, onMilestones, v
               </button>
             </div>
           )}
+          {read && !read.composite && (
+            <div className="found-row">
+              <span className="found-kind">Lenses</span>
+              <button className="chip" disabled={status.state === 'reading'} onClick={askClaude} title="This reading is from before Claude picked the kinds of situation and named the endings for it. Uses one of today's readings.">
+                {status.state === 'reading' ? 'Reading…' : '✦ Read again to fit the endings to this scenario'}
+              </button>
+            </div>
+          )}
           {(typeOk || hz) && (
             <div className="found-row">
               {typeOk && <button className="chip" onClick={() => onScenario((sc) => ({ ...sc, type: typeOk.id, typePicked: true }))}>Type: {typeOk.name}</button>}
@@ -2539,7 +2547,7 @@ function StoryReader({ scenario, onScenario, horizon, onHorizon, onMilestones, v
               </button>
             </div>
           )}
-          {read && !ev && (
+          {read && !ev && read.composite && (
             <div className="found-row">
               <span className="found-kind">Events</span>
               <button className="chip" disabled={status.state === 'reading'} onClick={askClaude} title="This reading is from before Claude reworded events. Uses one of today's readings.">
@@ -3260,11 +3268,27 @@ function VariablesPanel({ guest, weights, view, onView, values, onChange, groups
 // Pinned to the bottom of the inputs: where this scenario is kept, and a button to save it now.
 function SaveBar({ save, scenario }) {
   const [flash, setFlash] = useState(false)
+  const [ask, setAsk] = useState(false)
+  // Sign out sits beside the save button; it asks first if the open map isn't saved.
+  const signOut = save.onSignOut && (
+    <button className="save-signout" onClick={async () => { if ((await save.onSignOut()) === 'unsaved') setAsk(true) }}>Sign out</button>
+  )
   useEffect(() => {
     if (!flash) return
     const t = setTimeout(() => setFlash(false), 1800)
     return () => clearTimeout(t)
   }, [flash])
+  if (ask)
+    return (
+      <div className="save-bar new" role="alertdialog" aria-label="Sign out?">
+        <span className="save-what">The map you have open isn't saved to your account. Signing out removes it from this device.</span>
+        <div className="save-btns">
+          <button className="primary" onClick={() => { setAsk(false); save.onSave() }}>✓ Save first</button>
+          <button className="danger" onClick={() => save.onSignOut(true)}>Sign out anyway</button>
+          <button onClick={() => setAsk(false)}>Stay signed in</button>
+        </div>
+      </div>
+    )
   const name = (scenario.name ?? '').trim()
   const go = () => {
     save.onSave()
@@ -3288,6 +3312,7 @@ function SaveBar({ save, scenario }) {
         <div className="save-btns">
           <button className="primary" onClick={go}>✓ Save as a new environment</button>
           <button onClick={save.onReplace}>Replace “{envName}”</button>
+          {signOut}
         </div>
       </div>
     )
@@ -3295,16 +3320,22 @@ function SaveBar({ save, scenario }) {
     return (
       <div className="save-bar">
         <span className="save-what">Not saved to your account yet</span>
-        <button className="primary" onClick={go}>✓ Save {name ? 'this scenario' : 'to my account'}</button>
+        <div className="save-btns inline">
+          <button className="primary" onClick={go}>✓ Save {name ? 'this scenario' : 'to my account'}</button>
+          {signOut}
+        </div>
       </div>
     )
   const label = state === 'saving' ? 'Saving…' : state === 'error' ? "Couldn't save. Check your connection." : `✓ Saved to “${envName}”`
   return (
     <div className={state === 'error' ? 'save-bar error' : 'save-bar'}>
       <span className="save-what">{label}</span>
-      <button className={state === 'error' ? 'primary' : ''} onClick={go} disabled={state === 'saving'}>
-        {state === 'error' ? 'Try again' : flash ? '✓ Saved' : 'Save now'}
-      </button>
+      <div className="save-btns inline">
+        <button className={state === 'error' ? 'primary' : ''} onClick={go} disabled={state === 'saving'}>
+          {state === 'error' ? 'Try again' : flash ? '✓ Saved' : 'Save now'}
+        </button>
+        {signOut}
+      </div>
     </div>
   )
 }
