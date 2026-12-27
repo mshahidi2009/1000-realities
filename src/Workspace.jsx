@@ -17,16 +17,45 @@ const PAGES = [
 const when = (t) => new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
 const plural = (n, w, many = `${w}s`) => `${n} ${n === 1 ? w : many}`
 
-export default function Workspace({ phone, env, liveSaved, user, onClose, onOpenEnv, onOpenItem, onUpdateItem, onNewEnv, onSignOut }) {
+export default function Workspace({ phone, env, liveSaved, user, onClose, onOpenEnv, onOpenItem, onUpdateItem, onSetSaved, onRenameEnv, onDuplicateEnv, onDeleteEnv, onNewEnv, onSignOut }) {
   const [rows, setRows] = useState(null)
   const [failed, setFailed] = useState(false)
   const [page, setPage] = useState('overview')
   const [planRef, setPlanRef] = useState(null) // { envId, itemId } of the plan open in the workspace
-  useEffect(() => {
+  const load = () =>
     listWorkspace()
       .then((rs) => setRows(rs.map((r) => ({ ...r, saved: withKeys(r.saved) }))))
       .catch(() => setFailed(true))
+  useEffect(() => {
+    load()
   }, [])
+  // The last thing deleted, which can be put back for a few seconds. Environments are only
+  // deleted from the account once that time is up (or the workspace closes).
+  const [undo, setUndo] = useState(null) // { text, restore, commit }
+  const undoRef = useRef(null)
+  const finish = () => {
+    undoRef.current?.commit?.()
+    undoRef.current = null
+  }
+  const offerUndo = (u) => {
+    finish()
+    undoRef.current = u
+    setUndo(u)
+  }
+  useEffect(() => {
+    if (!undo) return
+    const t = setTimeout(() => {
+      finish()
+      setUndo(null)
+    }, 8000)
+    return () => clearTimeout(t)
+  }, [undo])
+  useEffect(() => () => finish(), [])
+  const doUndo = () => {
+    undoRef.current?.restore()
+    undoRef.current = null
+    setUndo(null)
+  }
   // The environment on the map is fresher than the account copy, so its items come from the map.
   const envs = useMemo(() => (rows ?? []).map((r) => (r.id === env?.id ? { ...r, saved: liveSaved } : r)), [rows, env?.id, liveSaved])
   const all = envs.flatMap((e) => (Array.isArray(e.saved) ? e.saved : []).map((it) => ({ it, env: e })))
@@ -38,21 +67,63 @@ export default function Workspace({ phone, env, liveSaved, user, onClose, onOpen
   // Everything that needs you now, across every plan.
   const alerts = plans.flatMap((x) => attention(x.plan).map((a) => ({ ...a, x })))
 
-  const update = (envId, itemId, patch) => {
-    if (envId === env?.id) return onUpdateItem(itemId, patch)
-    // Another environment: save its list straight to the account.
+  // Change what an environment keeps. The one on the map saves itself; others are saved straight to the account.
+  const setSaved = (envId, fn) => {
+    if (envId === env?.id) return onSetSaved(fn)
     const row = rows.find((r) => r.id === envId)
-    const next = row.saved.map((x) => (x.id === itemId ? { ...x, ...patch, updated: Date.now() } : x))
+    const next = fn(row.saved)
     setRows((rs) => rs.map((r) => (r.id === envId ? { ...r, saved: next } : r)))
     updateEnvironment(envId, { saved: next }).catch(() => setFailed(true))
   }
+  const update = (envId, itemId, patch) => {
+    if (envId === env?.id) return onUpdateItem(itemId, patch)
+    setSaved(envId, (list) => list.map((x) => (x.id === itemId ? { ...x, ...patch, updated: Date.now() } : x)))
+  }
+  const removeItem = (x) => {
+    const i = (envs.find((e) => e.id === x.env.id)?.saved ?? []).findIndex((y) => y.id === x.it.id)
+    setSaved(x.env.id, (list) => list.filter((y) => y.id !== x.it.id))
+    offerUndo({ text: `Deleted “${x.it.title}”`, restore: () => setSaved(x.env.id, (list) => [...list.slice(0, i), x.it, ...list.slice(i)]) })
+  }
+  const moveItem = (x, toId) => {
+    setSaved(x.env.id, (list) => list.filter((y) => y.id !== x.it.id))
+    setSaved(toId, (list) => [{ ...x.it, updated: Date.now() }, ...list])
+  }
+  // A plan comes off its reality; the reality stays saved.
+  const removePlan = (x) => {
+    const before = x.plan
+    update(x.env.id, x.it.id, { [x.field]: null, pinned: plansOf(x.it).length > 1 })
+    setPlanRef(null)
+    offerUndo({ text: `Deleted the ${PLAN_TYPES[x.type].name.toLowerCase()} for “${x.it.title}”`, restore: () => update(x.env.id, x.it.id, { [x.field]: before, pinned: true }) })
+  }
+  const renameEnv = (e, name) => {
+    if (!name.trim() || name.trim() === e.name) return
+    setRows((rs) => rs.map((r) => (r.id === e.id ? { ...r, name: name.trim().slice(0, 120) } : r)))
+    onRenameEnv(e.id, name).catch(() => setFailed(true))
+  }
+  const [busy, setBusy] = useState(null) // the environment being copied
+  const duplicateEnv = (e) => {
+    setBusy(e.id)
+    onDuplicateEnv(e.id)
+      .then(load)
+      .catch(() => setFailed(true))
+      .finally(() => setBusy(null))
+  }
+  const deleteEnv = (e) => {
+    const i = rows.findIndex((r) => r.id === e.id)
+    const row = rows[i]
+    setRows((rs) => rs.filter((r) => r.id !== e.id))
+    offerUndo({
+      text: `Deleted “${e.name}”`,
+      restore: () => setRows((rs) => [...rs.slice(0, i), row, ...rs.slice(i)]),
+      commit: () => onDeleteEnv(e.id).catch(() => setFailed(true)),
+    })
+  }
+  const envActions = (e) => ({ onRename: (n) => renameEnv(e, n), onDuplicate: () => duplicateEnv(e), onDelete: () => deleteEnv(e), copying: busy === e.id })
+  const savedActions = (x) => ({ others: envs.filter((e) => e.id !== x.env.id), onRename: (title) => title.trim() && update(x.env.id, x.it.id, { title: title.trim() }), onNote: (note) => update(x.env.id, x.it.id, { note }), onMove: (id) => moveItem(x, id), onDelete: () => removeItem(x) })
+  const planActions = (x) => ({ onRename: (title) => title.trim() && update(x.env.id, x.it.id, { title: title.trim() }), onDelete: () => removePlan(x) })
   const setPlan = (x, fn) => update(x.env.id, x.it.id, { [x.field]: fn(x.plan) })
   const toggleStep = (x, stepId) =>
     setPlan(x, (pl) => ({ ...pl, steps: pl.steps.map((s) => (s.id === stepId ? { ...s, done: !s.done, doneAt: s.done ? null : Date.now() } : s)) }))
-  const unpin = (x) => {
-    update(x.env.id, x.it.id, { [x.field]: null, pinned: plansOf(x.it).length > 1 })
-    setPlanRef(null)
-  }
   const go = (p) => {
     setPage(p)
     setPlanRef(null)
@@ -73,7 +144,7 @@ export default function Workspace({ phone, env, liveSaved, user, onClose, onOpen
       onToggle={(id) => toggleStep(open, id)}
       onPlan={(fn) => setPlan(open, fn)}
       onMap={() => onOpenItem(open.env.id, open.it)}
-      onUnpin={() => unpin(open)}
+      onDelete={() => removePlan(open)}
       onRename={(title) => update(open.env.id, open.it.id, { title })}
     />
   ) : (
@@ -108,13 +179,13 @@ export default function Workspace({ phone, env, liveSaved, user, onClose, onOpen
             </Section>
           )}
           <Section title="Plans in progress" count={plans.length} more={plans.length > 3 && (() => go('plans'))}>
-            {plans.length ? <div className="ws-grid">{plans.slice(0, 3).map((x) => <PlanCard key={x.it.id + x.type} x={x} onOpen={() => openPlan(x)} />)}</div> : <Empty text='No plans yet. Open a reality on the map, pick a Pursuit or Defense plan under its timeline, then pin it here.' />}
+            {plans.length ? <div className="ws-grid">{plans.slice(0, 3).map((x) => <PlanCard key={x.it.id + x.type} x={x} onOpen={() => openPlan(x)} {...planActions(x)} />)}</div> : <Empty text='No plans yet. Open a reality on the map, pick a Pursuit or Defense plan under its timeline, then pin it here.' />}
           </Section>
           <Section title="Saved realities" count={saved.length} more={saved.length > 3 && (() => go('saved'))}>
-            {saved.length ? <div className="ws-grid">{saved.slice(0, 3).map((x) => <SavedCard key={x.it.id} x={x} onOpen={() => onOpenItem(x.env.id, x.it)} />)}</div> : <Empty text="Nothing saved yet. Star a reality in its details to keep it here." />}
+            {saved.length ? <div className="ws-grid">{saved.slice(0, 3).map((x) => <SavedCard key={x.it.id} x={x} onOpen={() => onOpenItem(x.env.id, x.it)} {...savedActions(x)} />)}</div> : <Empty text="Nothing saved yet. Star a reality in its details to keep it here." />}
           </Section>
           <Section title="Environments" count={envs.length} more={envs.length > 3 && (() => go('environments'))}>
-            <div className="ws-grid">{envs.slice(0, 3).map((e) => <EnvCard key={e.id} e={e} current={e.id === env?.id} onOpen={() => (e.id === env?.id ? onClose() : onOpenEnv(e.id))} />)}</div>
+            <div className="ws-grid">{envs.slice(0, 3).map((e) => <EnvCard key={e.id} e={e} current={e.id === env?.id} onOpen={() => (e.id === env?.id ? onClose() : onOpenEnv(e.id))} {...envActions(e)} />)}</div>
           </Section>
         </>
       )}
@@ -125,7 +196,7 @@ export default function Workspace({ phone, env, liveSaved, user, onClose, onOpen
             const list = plans.filter((x) => x.type === t)
             return (
               <Section key={t} title={`${pt.icon} ${pt.name}s`} count={list.length}>
-                {list.length ? <div className="ws-grid">{list.map((x) => <PlanCard key={x.it.id + x.type} x={x} onOpen={() => openPlan(x)} />)}</div> : <Empty text={t === 'pursue' ? 'No Pursuit plans yet. Open a reality you want, and pick "Pursuit plan" under its timeline.' : 'No Defense plans yet. Open a reality you want to avoid, and pick "Defense plan" under its timeline.'} />}
+                {list.length ? <div className="ws-grid">{list.map((x) => <PlanCard key={x.it.id + x.type} x={x} onOpen={() => openPlan(x)} {...planActions(x)} />)}</div> : <Empty text={t === 'pursue' ? 'No Pursuit plans yet. Open a reality you want, and pick "Pursuit plan" under its timeline.' : 'No Defense plans yet. Open a reality you want to avoid, and pick "Defense plan" under its timeline.'} />}
               </Section>
             )
           })}
@@ -134,13 +205,13 @@ export default function Workspace({ phone, env, liveSaved, user, onClose, onOpen
       {page === 'saved' && (
         <>
           <Head eyebrow="My workspace" title="Saved realities" text="Realities and sets you starred. Open one to see it on the map with the settings it was saved with." />
-          {saved.length ? <div className="ws-grid">{saved.map((x) => <SavedCard key={x.it.id} x={x} onOpen={() => onOpenItem(x.env.id, x.it)} />)}</div> : <Empty text="Nothing saved yet. Star a reality in its details to keep it here." />}
+          {saved.length ? <div className="ws-grid">{saved.map((x) => <SavedCard key={x.it.id} x={x} onOpen={() => onOpenItem(x.env.id, x.it)} {...savedActions(x)} />)}</div> : <Empty text="Nothing saved yet. Star a reality in its details to keep it here." />}
         </>
       )}
       {page === 'environments' && (
         <>
           <Head eyebrow="My workspace" title="Environments" text="Your saved scenarios. Each one keeps its decision, inputs, what-ifs and everything saved inside it." action={<button className="primary" onClick={onNewEnv}>+ New environment</button>} />
-          <div className="ws-grid">{envs.map((e) => <EnvCard key={e.id} e={e} current={e.id === env?.id} onOpen={() => (e.id === env?.id ? onClose() : onOpenEnv(e.id))} />)}</div>
+          <div className="ws-grid">{envs.map((e) => <EnvCard key={e.id} e={e} current={e.id === env?.id} onOpen={() => (e.id === env?.id ? onClose() : onOpenEnv(e.id))} {...envActions(e)} />)}</div>
         </>
       )}
     </>
@@ -198,6 +269,12 @@ export default function Workspace({ phone, env, liveSaved, user, onClose, onOpen
           ))}
         </nav>
         {body}
+        {undo && (
+          <div className="ws-undo" role="status">
+            <span>{undo.text}</span>
+            <button onClick={doUndo}>Undo</button>
+          </div>
+        )}
         {phone && onSignOut && (
           <div className="ws-foot phone muted">
             Signed in as {user?.email}
@@ -245,7 +322,8 @@ const Ending = ({ ending }) => {
   ) : null
 }
 
-function PlanCard({ x, onOpen }) {
+function PlanCard({ x, onOpen, onRename, onDelete }) {
+  const [mode, setMode] = useState(null) // 'rename' | 'delete'
   const p = progress(x.plan)
   const h = health(x.plan)
   const late = x.plan.steps.filter((st) => dueState(st) === 'overdue').length
@@ -257,8 +335,10 @@ function PlanCard({ x, onOpen }) {
           {PLAN_TYPES[x.type].icon} {PLAN_TYPES[x.type].short}
         </span>
         {h ? <Health mood={h} /> : <span className="muted small">{x.env.name}</span>}
+        <CardMenu label={`Actions for ${x.it.title}`} items={[['Rename', () => setMode('rename')], ['Delete plan', () => setMode('delete'), true]]} />
       </div>
-      <h3>{x.it.title}</h3>
+      {mode === 'rename' ? <InlineName value={x.it.title} label="Plan name" onDone={(v) => { onRename(v); setMode(null) }} /> : <h3>{x.it.title}</h3>}
+      {mode === 'delete' && <ConfirmDelete text="Delete this plan? The reality stays saved." onYes={onDelete} onNo={() => setMode(null)} />}
       <Ending ending={x.it.summary?.ending} />
       <div className="ws-progress" aria-label={`${p.done} of ${p.total} steps done`}>
         <i style={{ width: `${p.total ? (p.done / p.total) * 100 : 0}%` }} />
@@ -282,15 +362,45 @@ const Health = ({ mood }) => (
   </span>
 )
 
-function SavedCard({ x, onOpen }) {
+function SavedCard({ x, onOpen, others, onRename, onNote, onMove, onDelete }) {
   const s = x.it.summary ?? {}
+  const [mode, setMode] = useState(null) // 'rename' | 'note' | 'move' | 'delete'
   return (
     <article className="ws-card">
       <div className="ws-card-top">
         <Ending ending={s.ending} />
         <span className="muted small">{x.env.name}</span>
+        <CardMenu
+          label={`Actions for ${x.it.title}`}
+          items={[
+            ['Rename', () => setMode('rename')],
+            [x.it.note ? 'Edit note' : 'Add a note', () => setMode('note')],
+            ...(others.length ? [['Move to another environment', () => setMode('move')]] : []),
+            ['Delete', () => setMode('delete'), true],
+          ]}
+        />
       </div>
-      <h3>{x.it.title}</h3>
+      {mode === 'rename' ? <InlineName value={x.it.title} label="Name of this saved reality" onDone={(v) => { onRename(v); setMode(null) }} /> : <h3>{x.it.title}</h3>}
+      {mode === 'note' ? (
+        <div className="ws-note-edit">
+          <AutoText className="step-text" value={x.it.note ?? ''} label="Note" placeholder="Why you saved it, what to watch, what to try next" onChange={onNote} />
+          <button className="link small" onClick={() => setMode(null)}>Done</button>
+        </div>
+      ) : (
+        x.it.note && <p className="small ws-note-text">{x.it.note}</p>
+      )}
+      {mode === 'move' && (
+        <div className="ws-move">
+          <select className="text" autoFocus aria-label="Move to" defaultValue="" onChange={(e) => e.target.value && onMove(e.target.value)}>
+            <option value="">Move to…</option>
+            {others.map((e) => (
+              <option key={e.id} value={e.id}>{e.name}</option>
+            ))}
+          </select>
+          <button className="link small" onClick={() => setMode(null)}>Cancel</button>
+        </div>
+      )}
+      {mode === 'delete' && <ConfirmDelete text="Delete this saved reality?" onYes={onDelete} onNo={() => setMode(null)} />}
       {s.path?.length > 0 && <p className="small muted ws-path">{s.path.join(' › ')}</p>}
       <p className="small muted">
         {s.score != null ? `${Math.round(s.score)} / 100 for you · ` : ''}saved {when(x.it.created)}
@@ -300,16 +410,25 @@ function SavedCard({ x, onOpen }) {
   )
 }
 
-function EnvCard({ e, current, onOpen }) {
+function EnvCard({ e, current, onOpen, onRename, onDuplicate, onDelete, copying }) {
   const items = Array.isArray(e.saved) ? e.saved : []
   const nPlans = items.reduce((a, x) => a + plansOf(x).length, 0)
+  const [mode, setMode] = useState(null) // 'rename' | 'delete'
   return (
     <article className={current ? 'ws-card env current' : 'ws-card env'}>
       <div className="ws-card-top">
         {current ? <span className="ws-tag live">On the map</span> : <span className="ws-tag">Environment</span>}
         <span className="muted small">{e.type ? e.type.replace(/^\w/, (c) => c.toUpperCase()) : ''}</span>
+        <CardMenu label={`Actions for ${e.name}`} items={[['Rename', () => setMode('rename')], [copying ? 'Copying…' : 'Duplicate', onDuplicate], ['Delete', () => setMode('delete'), true]]} />
       </div>
-      <h3>{e.name}</h3>
+      {mode === 'rename' ? <InlineName value={e.name} label="Environment name" onDone={(v) => { onRename(v); setMode(null) }} /> : <h3>{e.name}</h3>}
+      {mode === 'delete' && (
+        <ConfirmDelete
+          text={`Delete this environment and the ${plural(items.length, 'thing', 'things')} saved in it?${current ? ' The map stays open, but is no longer saved to your account.' : ''}`}
+          onYes={onDelete}
+          onNo={() => setMode(null)}
+        />
+      )}
       <p className="small muted">
         {plural(nPlans, 'plan')} · {plural(items.filter((x) => !plansOf(x).length).length, 'saved reality', 'saved realities')} · updated {when(e.updated_at)}
       </p>
@@ -317,6 +436,70 @@ function EnvCard({ e, current, onOpen }) {
         {current ? 'Back to the map' : 'Open on the map'}
       </button>
     </article>
+  )
+}
+
+// The "⋯" menu on a card.
+function CardMenu({ label, items }) {
+  const [open, setOpen] = useState(false)
+  const ref = useRef(null)
+  useEffect(() => {
+    if (!open) return
+    const away = (ev) => !ref.current?.contains(ev.target) && setOpen(false)
+    const esc = (ev) => ev.key === 'Escape' && setOpen(false)
+    document.addEventListener('pointerdown', away)
+    document.addEventListener('keydown', esc)
+    return () => {
+      document.removeEventListener('pointerdown', away)
+      document.removeEventListener('keydown', esc)
+    }
+  }, [open])
+  return (
+    <div className="ws-menu" ref={ref}>
+      <button className="ws-menu-btn" aria-label={label} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((o) => !o)}>⋯</button>
+      {open && (
+        <div className="ws-menu-list" role="menu">
+          {items.map(([text, fn, danger]) => (
+            <button key={text} role="menuitem" className={danger ? 'danger' : ''} onClick={() => { setOpen(false); fn() }}>
+              {text}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+// Rename in place: Enter or leaving the box keeps it, Escape puts it back.
+function InlineName({ value, label, onDone }) {
+  const [v, setV] = useState(value)
+  const keep = useRef(true)
+  return (
+    <textarea
+      className="ws-inline-name"
+      autoFocus
+      rows={2}
+      maxLength={120}
+      aria-label={label}
+      value={v}
+      onFocus={(e) => e.target.select()}
+      onChange={(e) => setV(e.target.value.replace(/\n/g, ''))}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') { e.preventDefault(); e.target.blur() }
+        if (e.key === 'Escape') { keep.current = false; e.target.blur() }
+      }}
+      onBlur={() => onDone(keep.current && v.trim() ? v : value)}
+    />
+  )
+}
+
+function ConfirmDelete({ text, onYes, onNo }) {
+  return (
+    <div className="ws-confirm" role="alertdialog" aria-label={text}>
+      <p>{text}</p>
+      <button className="danger" onClick={onYes}>Delete</button>
+      <button onClick={onNo}>Cancel</button>
+    </div>
   )
 }
 
@@ -338,7 +521,8 @@ const addDays = (iso, days) => {
   return d.toISOString().slice(0, 10)
 }
 
-function PlanPage({ x, phone, onToggle, onPlan, onMap, onUnpin, onRename }) {
+function PlanPage({ x, phone, onToggle, onPlan, onMap, onDelete, onRename }) {
+  const [deleting, setDeleting] = useState(false)
   const plan = x.plan
   const pt = PLAN_TYPES[x.type]
   const p = progress(plan)
@@ -401,11 +585,12 @@ function PlanPage({ x, phone, onToggle, onPlan, onMap, onUnpin, onRename }) {
             📅 Add to calendar
           </button>
           <button onClick={onMap}>See it on the map</button>
-          <button className="link small" onClick={onUnpin}>
-            Unpin
+          <button className="link small danger" onClick={() => setDeleting(true)}>
+            Delete plan
           </button>
         </div>
       </div>
+      {deleting && <ConfirmDelete text="Delete this plan, its steps and check-ins? The reality stays saved." onYes={onDelete} onNo={() => setDeleting(false)} />}
       <div className="ws-progress big">
         <i style={{ width: `${p.total ? (p.done / p.total) * 100 : 0}%` }} />
       </div>

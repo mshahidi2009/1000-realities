@@ -37,7 +37,7 @@ import {
 } from './engine.js'
 import AccountPanel from './AccountPanel.jsx'
 import { signOutAndClear } from './auth.js'
-import { accountsAvailable, createEnvironment, getEnvironment, listEnvironments, updateEnvironment, cleanName } from './cloud.js'
+import { accountsAvailable, createEnvironment, deleteEnvironment, getEnvironment, listEnvironments, updateEnvironment, cleanName } from './cloud.js'
 import { readStory, cleanReading, storyKey, STORY_MAX } from './reader.js'
 import { hasAiConsent, setAiConsent } from './consent.js'
 import { site } from './native.js'
@@ -486,6 +486,23 @@ export default function App({ user, onSignIn }) {
         setAccountNotice('')
       })
       .catch(() => setAccountNotice("Couldn't save it to your account. Try again."))
+  // Editing environments from the workspace. The one on the map is changed here too.
+  const renameEnv = (id, name) => {
+    const n = cleanName(name)
+    if (id === env?.id) setEnv((e) => ({ ...e, name: n }))
+    return updateEnvironment(id, { name: n })
+  }
+  const duplicateEnv = async (id) => {
+    const src = id === env?.id ? { name: env.name, settings: snapshot, saved: savedItems } : await getEnvironment(id)
+    return createEnvironment({ name: `Copy of ${src.name}`.slice(0, 120), settings: src.settings, saved: src.saved ?? [] })
+  }
+  const removeEnv = (id) => {
+    if (id === env?.id) {
+      setEnv(null)
+      setSync('idle')
+    }
+    return deleteEnvironment(id)
+  }
   const startBlankEnv = () => {
     const blank = { vars: defaultVars(), forks: {}, seed: 1, zMode: 'fulfil', horizon: HORIZON.def, view: 'strands', question: 'auto', scenario: defaultScenario() }
     createEnvironment({ name: 'New environment', settings: blank, saved: [] })
@@ -2230,6 +2247,10 @@ export default function App({ user, onSignIn }) {
           }}
           onOpenItem={openFromWorkspace}
           onUpdateItem={updateItem}
+          onSetSaved={setSavedItems}
+          onRenameEnv={renameEnv}
+          onDuplicateEnv={duplicateEnv}
+          onDeleteEnv={removeEnv}
           onNewEnv={() => {
             setShowWorkspace(false)
             startBlankEnv()
