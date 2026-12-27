@@ -1147,8 +1147,9 @@ export default function App() {
     setSprout({ root: 'r', depth: 0 })
   }
 
-  const forkHere = () => {
-    const n = tree.nodes[selected]
+  const forkHere = (at = selected) => {
+    const n = tree.nodes[at]
+    setSelectedId(at)
     // A what-if starts from the settings in force at this point: the nearest what-if above it, or the base.
     const from = pathTo(tree, n.id).reverse().find((id) => forks[id])
     const start = valuesFor(words, (from && forkValues(forks[from])) || vars)
@@ -3088,11 +3089,29 @@ function RealityPanel({ sameTraits, metric, tree, seed, nodeId, focusId, onSelec
     if (pinnedOf(planType)) onUpdateItem(planItem.id, { [PLAN_TYPES[planType].field]: flip(pinnedOf(planType)) })
     else setDrafts((d) => ({ ...d, [planType]: flip(d[planType]) }))
   }
+  // Overview sees the reality, Path influences it, Build designs for it.
+  const [tab, setTab] = useState('overview')
+  // A reality is saved as itself; a branch, as the realities that grow from it.
+  const goal = n.depth === 0 ? null : isLeaf ? { kind: 'reality', id: nodeId } : { kind: 'set', ids: subtreeIds(tree, nodeId).filter((id) => !tree.nodes[id].children.length), label: `branch: ${tree.labels[n.depth]}, ${n.event.label}` }
+  const saved = goal && savedGoal(goal)
+  const [ownStep, setOwnStep] = useState('')
+  // Your own action or milestone, added to the plan on show after its last step.
+  const addOwnStep = () => {
+    const text = ownStep.trim()
+    if (!text || !checklist) return
+    const last = checklist.steps.at(-1)
+    const from = last?.by ?? new Date().toISOString().slice(0, 10)
+    const by = new Date(new Date(`${from}T00:00:00`).getTime() + 30 * 864e5).toISOString().slice(0, 10)
+    const add = (c) => ({ ...c, steps: [...c.steps, { id: `u-${Date.now().toString(36)}`, cls: 'action', verb: planType === 'defend' ? 'Prevent' : 'Do', text, event: '', when: '', from, by, done: false, mine: true }] })
+    if (pinnedOf(planType)) onUpdateItem(planItem.id, { [PLAN_TYPES[planType].field]: add(pinnedOf(planType)) })
+    else setDrafts((d) => ({ ...d, [planType]: add(d[planType]) }))
+    setOwnStep('')
+  }
   const mcFrom = isLeaf ? focusId : nodeId
-  const mc = useMemo(() => simulate(tree, mcFrom, seed, bigRun ? 10000 : 2000), [tree, mcFrom, seed, bigRun])
+  const mc = useMemo(() => (isLeaf ? null : simulate(tree, mcFrom, seed, bigRun ? 10000 : 2000)), [tree, mcFrom, seed, bigRun, isLeaf])
 
   return (
-    <aside className="panel right">
+    <aside className="panel right reality">
       <div className="panel-head">
         <div className="arch" style={{ '--c': a.color }}>
           <i />
@@ -3103,21 +3122,38 @@ function RealityPanel({ sameTraits, metric, tree, seed, nodeId, focusId, onSelec
         </button>
       </div>
       <h2>{n.depth === 0 ? 'Now' : `${tree.labels[n.depth]}: ${n.event.label}`}</h2>
-      {n.cls && <ClassChip cls={n.cls} onClick={() => setKinds((k) => !k)} open={kinds} />}
+      <div className="reality-sub">
+        {n.cls && <ClassChip cls={n.cls} onClick={() => setKinds((k) => !k)} open={kinds} />}
+        <span className="muted small">{horizonLabel(tree.horizon)} horizon</span>
+        {goal && (
+          <button className={saved ? 'chip star on' : 'chip star'} onClick={() => onSave(goal)} title={saved ? 'In Saved' : 'Save to come back to'}>
+            {saved ? '★ Saved' : '☆ Save'}
+          </button>
+        )}
+      </div>
       {kinds && <ClassKey onClose={() => setKinds(false)} />}
+      {n.depth > 0 && <p className="reality-lede">{n.event.text}</p>}
+      <div className="reality-tabs" role="tablist" aria-label="About this reality">
+        {[['overview', 'Overview', 'What this reality is like'], ['path', 'Path', 'How it unfolds, and what you can change'], ['build', 'Build', 'A plan to pursue it or defend against it']].map(([id, label, hint]) => (
+          <button key={id} role="tab" aria-selected={tab === id} className={tab === id ? 'on' : ''} title={hint} onClick={() => setTab(id)}>
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {tab === 'overview' && (
+        <div className="reality-tab" role="tabpanel">
       {n.depth > 0 && (
         <p className="muted">
           This exact path: {oneIn(n.pathP)} · this step: {pct(n.stepP)} likely <InputTag tag="computed" />
         </p>
       )}
-
       {n.direction != null && tree.directions.length > 0 && (
         <p className="dir-tag" style={{ '--d': DIR_COLORS[n.direction % DIR_COLORS.length] }}>
           <i /> {tree.directions[n.direction]}
         </p>
       )}
       {n.depth === 0 && tree.directions.length > 0 && <DirectionCompare tree={tree} onSelect={onDrill} sameTraits={sameTraits} />}
-
       <div className="stats">
         <Stat label="For you" value={`${n.score.toFixed(0)} / 100`} bar={n.score} color="#ffc53d" />
         <Stat label={metric} value={`×${n.state.wealth.toFixed(1)}`} />
@@ -3131,25 +3167,51 @@ function RealityPanel({ sameTraits, metric, tree, seed, nodeId, focusId, onSelec
           ⚠ Running hot: stress {n.state.stress.toFixed(0)}, energy {n.state.energy.toFixed(0)}. Close to burnout, even though it shows as {ARCHETYPES[n.archetype].name}.
         </p>
       )}
-
-      {n.depth > 0 && (() => {
-        // A reality is saved as itself; a branch, as the realities that grow from it.
-        const goal = isLeaf ? { kind: 'reality', id: nodeId } : { kind: 'set', ids: subtreeIds(tree, nodeId).filter((id) => !tree.nodes[id].children.length), label: `branch: ${tree.labels[n.depth]}, ${n.event.label}` }
-        const on = savedGoal(goal)
-        return (
-          <div className="keep">
-            <button className={on ? 'chip star on' : 'chip star'} onClick={() => onSave(goal)} title={on ? 'In Saved' : 'Save to come back to'}>
-              {on ? '★ Saved' : isLeaf ? '☆ Save this reality' : '☆ Save this branch'}
-            </button>
-            {!phone && (
-              <button className="chip go" onClick={() => onPlan(goal)}>
-                {isLeaf ? 'Plan a path here' : 'Plan a path through here'} →
+      <blockquote>{a.reflection}</blockquote>
+      {!isLeaf && <section>
+        <h3>Odds at {horizonLabel(tree.horizon)} from here</h3>
+        <p className="muted small">
+          Monte Carlo: {mc.runs.toLocaleString()} simulated futures. Ranges are 90% confidence.
+        </p>
+        <div className="dist">
+          {ARCHETYPE_ORDER.map((k) => (
+            <div key={k} className="dist-row" title={`${pct(mc.share[k].lo)} to ${pct(mc.share[k].hi)}`}>
+              <span className="dist-name">{ARCHETYPES[k].name}</span>
+              <span className="dist-bar">
+                <i style={{ width: `${mc.share[k].p * 100}%`, background: ARCHETYPES[k].color }} />
+                <b style={{ left: `${mc.share[k].lo * 100}%`, width: `${(mc.share[k].hi - mc.share[k].lo) * 100}%` }} />
+              </span>
+              <span className="dist-val">{pct(mc.share[k].p)}</span>
+            </div>
+          ))}
+        </div>
+        <p className="muted small">
+          {metric} at the horizon: ×{mc.wealth.p10.toFixed(1)} (bottom 10%) · ×{mc.wealth.p50.toFixed(1)} (median) · ×
+          {mc.wealth.p90.toFixed(1)} (top 10%)
+        </p>
+        {!bigRun && (
+          <button className="link" onClick={() => setBigRun(true)}>
+            Run 10,000 for tighter ranges
+          </button>
+        )}
+        {!isLeaf && <h3>Most likely endings from here ({out.count.toLocaleString()} realities)</h3>}
+        {!isLeaf && <ul className="likely">
+          {out.likely.map((l) => (
+            <li key={l.id}>
+              <button onClick={() => onSelect(l.id)}>
+                <i style={{ background: ARCHETYPES[l.archetype].color }} />
+                {l.event.label} <span className="muted">· ×{l.state.wealth.toFixed(1)}</span>
               </button>
-            )}
-          </div>
-        )
-      })()}
+            </li>
+          ))}
+        </ul>}
+      </section>}
+        </div>
+      )}
 
+      {tab === 'path' && (
+        <div className="reality-tab" role="tabpanel">
+          <p className="tab-intro muted">{story.length ? 'Each step that led here. Tap one to see it on the map, or fork a what-if to change what happens from there.' : 'Every reality starts here. Pick a branch on the map to follow it.'}</p>
       <div className="actions">
         {nodeId !== focusId && !isLeaf && (
           <button className="primary" onClick={() => onDrill(nodeId)}>
@@ -3162,7 +3224,7 @@ function RealityPanel({ sameTraits, metric, tree, seed, nodeId, focusId, onSelec
           </button>
         )}
         {!isLeaf && !n.forked && n.depth > 0 && (
-          <button onClick={onFork}>◆ Fork a what-if from here</button>
+          <button onClick={() => onFork(nodeId)}>◆ Fork a what-if from here</button>
         )}
         {n.forked && (
           <>
@@ -3173,7 +3235,65 @@ function RealityPanel({ sameTraits, metric, tree, seed, nodeId, focusId, onSelec
           </>
         )}
       </div>
+          {story.length > 0 && (
+            <section>
+            <h3>How this reality unfolded</h3>
+          <ol className="story">
+            {story.map((s) => (
+              <li key={s.id}>
+                <button className="step" onClick={() => onSelect(s.id)}>
+                  <span className="when">{tree.labels[s.depth]}</span>
+                  <span className="what" style={{ color: ARCHETYPES[s.archetype].color }}>
+                    {s.event.label}
+                  </span>
+                  {s.cls && <ClassChip cls={s.cls} small />}
+                  <span className="why">{s.event.text}</span>
+                  {s.forked && <span className="trap fork">◆ What-if starts here</span>}
+                  {s.notes.map((t) => (
+                    <span className="trap" key={t.label}>
+                      ⚠ {t.label}: {t.text}
+                    </span>
+                  ))}
+                </button>
+                {s.children.length > 0 && (
+                  <button className="step-whatif" onClick={() => (s.forked ? onEditFork(s.id) : onFork(s.id))} title="Change your inputs from this point, and see how the realities after it regrow">
+                    {s.forked ? '◆ Edit the what-if here' : '◆ What if, from here?'}
+                  </button>
+                )}
+              </li>
+            ))}
+          </ol>
+            </section>
+          )}
+        </div>
+      )}
 
+      {tab === 'build' && (
+        <div className="reality-tab" role="tabpanel">
+          {story.length === 0 ? (
+            <p className="tab-intro muted">Pick a reality on the map to build a plan for it.</p>
+          ) : !checklist ? (
+            <>
+              <h3>Shape your path</h3>
+              <p className="tab-intro muted">Turn this reality into steps you control. Outside events may not unfold as modeled, so each plan says what to do either way.</p>
+            <div className="plan-picks">
+            {[suggested, suggested === 'pursue' ? 'defend' : 'pursue'].map((t) => {
+              const pt = PLAN_TYPES[t]
+              const pinned = pinnedOf(t)
+              const p = pinned && progress(pinned)
+              return (
+                <button key={t} className={t === suggested ? `turn-plan ${t} suggested` : `turn-plan ${t}`} onClick={() => openPlanType(t)}>
+                  <b>
+                    {pt.icon} {pt.name}
+                  </b>
+                  <small>{pinned ? `Pinned · ${p.done} of ${p.total} done` : t === 'pursue' ? 'Make this reality happen' : 'Keep this reality from happening'}</small>
+                </button>
+              )
+            })}
+          </div>
+            </>
+          ) : (
+            <>
       {checklist && (
         <section className={`plan-list ${planType}`}>
           <div className="plan-type-tabs" role="tablist" aria-label="Kind of plan">
@@ -3228,106 +3348,28 @@ function RealityPanel({ sameTraits, metric, tree, seed, nodeId, focusId, onSelec
               </>
             )}
             <button className="link" onClick={() => setPlanType(null)}>
-              Back to the timeline
+              Choose another plan
             </button>
           </div>
         </section>
       )}
-
-      {story.length > 0 && !checklist && (
-        <section>
-          <h3>How this reality unfolded</h3>
-          <ol className="story">
-            {story.map((s) => (
-              <li key={s.id}>
-                <button className="step" onClick={() => onSelect(s.id)}>
-                  <span className="when">{tree.labels[s.depth]}</span>
-                  <span className="what" style={{ color: ARCHETYPES[s.archetype].color }}>
-                    {s.event.label}
-                  </span>
-                  {s.cls && <ClassChip cls={s.cls} small />}
-                  <span className="why">{s.event.text}</span>
-                  {s.forked && <span className="trap fork">◆ What-if starts here</span>}
-                  {s.notes.map((t) => (
-                    <span className="trap" key={t.label}>
-                      ⚠ {t.label}: {t.text}
-                    </span>
-                  ))}
+              <div className="own-step">
+                <input className="text" value={ownStep} placeholder="Add your own action or milestone" aria-label="Add your own action or milestone" onChange={(e) => setOwnStep(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && addOwnStep()} />
+                <button onClick={addOwnStep} disabled={!ownStep.trim()} aria-label="Add">
+                  +
                 </button>
-              </li>
-            ))}
-          </ol>
-          <div className="plan-picks">
-            <span className="muted small">Turn this into a plan</span>
-            {[suggested, suggested === 'pursue' ? 'defend' : 'pursue'].map((t) => {
-              const pt = PLAN_TYPES[t]
-              const pinned = pinnedOf(t)
-              const p = pinned && progress(pinned)
-              return (
-                <button key={t} className={t === suggested ? `turn-plan ${t} suggested` : `turn-plan ${t}`} onClick={() => openPlanType(t)}>
-                  <b>
-                    {pt.icon} {pt.name}
-                  </b>
-                  <small>{pinned ? `Pinned · ${p.done} of ${p.total} done` : t === 'pursue' ? 'Make this reality happen' : 'Keep this reality from happening'}</small>
-                </button>
-              )
-            })}
-          </div>
-        </section>
-      )}
-
-      <blockquote>{a.reflection}</blockquote>
-
-      <section>
-        <h3>Odds at {horizonLabel(tree.horizon)}{isLeaf ? ' in this view' : ' from here'}</h3>
-        <p className="muted small">
-          Monte Carlo: {mc.runs.toLocaleString()} simulated futures. Ranges are 90% confidence.
-        </p>
-        <div className="dist">
-          {ARCHETYPE_ORDER.map((k) => (
-            <div key={k} className="dist-row" title={`${pct(mc.share[k].lo)} to ${pct(mc.share[k].hi)}`}>
-              <span className="dist-name">{ARCHETYPES[k].name}</span>
-              <span className="dist-bar">
-                <i style={{ width: `${mc.share[k].p * 100}%`, background: ARCHETYPES[k].color }} />
-                <b style={{ left: `${mc.share[k].lo * 100}%`, width: `${(mc.share[k].hi - mc.share[k].lo) * 100}%` }} />
-              </span>
-              <span className="dist-val">{pct(mc.share[k].p)}</span>
-            </div>
-          ))}
+              </div>
+            </>
+          )}
+          {!phone && goal && (
+            <button className="link small canvas-link" onClick={() => onPlan(goal)}>
+              Or open the full plan canvas →
+            </button>
+          )}
         </div>
-        <p className="muted small">
-          {metric} at the horizon: ×{mc.wealth.p10.toFixed(1)} (bottom 10%) · ×{mc.wealth.p50.toFixed(1)} (median) · ×
-          {mc.wealth.p90.toFixed(1)} (top 10%)
-        </p>
-        {!bigRun && (
-          <button className="link" onClick={() => setBigRun(true)}>
-            Run 10,000 for tighter ranges
-          </button>
-        )}
-        <h3>Most likely endings on the map ({out.count.toLocaleString()} realities)</h3>
-        <ul className="likely">
-          {out.likely.map((l) => (
-            <li key={l.id}>
-              <button onClick={() => onSelect(l.id)}>
-                <i style={{ background: ARCHETYPES[l.archetype].color }} />
-                {l.event.label} <span className="muted">· ×{l.state.wealth.toFixed(1)}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      </section>
+      )}
     </aside>
   )
-}
-
-// ---------- right, in Causal web view: the selected factor ----------
-
-const FACTOR_KIND = {
-  variable: 'A variable you set',
-  event: 'An event that can happen',
-  trap: 'A delayed trap',
-  state: 'A state that events push up or down',
-  archetype: 'An outcome archetype',
 }
 
 function FactorPanel({ web, id, onSelect, onHide }) {

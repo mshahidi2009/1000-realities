@@ -871,3 +871,28 @@ button.cls-chip { cursor: pointer; min-height: 0; }
 .ws-log li p { flex-basis: 100%; margin: 0; color: #cfd6e6; }
 .link.danger { color: #ff8a95; }
 .ws-plan > * { max-width: 1100px; } .ws-plan .checklist, .ws-plan .ws-signs, .ws-plan .ws-log, .ws-plan .ws-notes { max-width: 760px; }
+
+/* ---------- the reality panel: a header, then Overview, Path and Build ---------- */
+.panel.reality h2 { margin-bottom: 6px; }
+.reality-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-bottom: 8px; }
+.reality-sub .cls-chip { margin: 0; }
+.reality-sub .chip.star { margin-left: auto; }
+.reality-lede { margin: 0 0 12px; color: #c6cddb; line-height: 1.5; }
+.reality-tabs { display: flex; gap: 4px; padding: 4px; margin: 4px 0 14px; border: 1px solid #222a3e; border-radius: 999px; background: #0a0e18; }
+.reality-tabs button { flex: 1; padding: 8px 10px; border: 0; border-radius: 999px; background: none; color: #9aa3b8; font-weight: 600; font-size: 13.5px; }
+.reality-tabs button:hover { color: #e8ecf5; }
+.reality-tabs button.on { background: #1c2438; color: #f2f5fa; box-shadow: inset 0 0 0 1px #2c3550; }
+.reality-tab { animation: group-in 0.18s ease-out both; }
+.reality-tab > h3:first-child { margin-top: 0; }
+.tab-intro { margin: 0 0 12px; font-size: 13px; line-height: 1.5; }
+.reality-tab .actions { margin-bottom: 14px; }
+.own-step { display: flex; gap: 8px; margin-top: 12px; }
+.own-step input { flex: 1; min-width: 0; padding: 10px 14px; border-radius: 999px; border: 1px solid #2c3550; background: #0a0e18; color: #e8ecf5; }
+.own-step input:focus { outline: none; border-color: #6fcf97; }
+.own-step button { width: 42px; height: 42px; flex: none; border-radius: 50%; border: 1px solid #2c3550; background: #121828; color: #a6e6c0; font-size: 20px; }
+.own-step button:disabled { opacity: 0.4; cursor: default; }
+.canvas-link { display: block; margin-top: 14px; }
+.app.phone .reality-tabs button { min-height: 40px; }
+.step-whatif { margin: 2px 0 6px 12px; padding: 4px 10px; border-radius: 999px; border: 1px dashed #3a4566; background: none; color: #c9b3ff; font-size: 12px; }
+.step-whatif:hover { border-color: #b26bff; background: #b26bff14; }
+.app.phone .step-whatif { min-height: 34px; }
