@@ -8,7 +8,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "icons": "node scripts/make-icons.mjs",
-    "ios:sync": "vite build && npx -y -p node@24 node node_modules/@capacitor/cli/bin/capacitor sync ios"
+    "ios:sync": "vite build && npx -y -p node@24 node node_modules/@capacitor/cli/bin/capacitor sync ios",
+    "check": "node scripts/check-engine.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.25.0",

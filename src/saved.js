@@ -25,7 +25,8 @@ export function storeSavedItems(list) {
 // The settings that grow exactly this map.
 export const settingsOf = ({ vars, forks, seed, horizon, scenario }) => ({ vars, forks, seed, horizon, scenario })
 // The description text doesn't change the map, so it doesn't count.
-const mapScenario = (sc) => (sc && 'story' in sc ? (({ story, ...rest }) => rest)(sc) : sc)
+// The description and the evidence/assumption tags don't change the map, so they don't invalidate saved items.
+const mapScenario = (sc) => (sc && ('story' in sc || 'facts' in sc) ? (({ story, facts, ...rest }) => rest)(sc) : sc)
 export const settingsKey = (s) => JSON.stringify([s.vars, s.forks, s.seed, s.horizon, mapScenario(s.scenario)])
 
 const newId = () => `s${Date.now().toString(36)}${Math.floor(Math.random() * 1e4).toString(36)}`

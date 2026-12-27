@@ -346,11 +346,11 @@ export function archetypeOf(s, t, v) {
 
 // Every event's weight in a given state.
 // An event whose lever nothing in the scenario drives cannot happen.
-function eventWeights(v, s, t) {
+function eventWeights(v, s, t, skip) {
   const off = v.__off ?? []
   const boost = riskBoost(v, t)
   return EVENTS.map((e) => {
-    const w = e.needs?.some((k) => off.includes(k)) ? 0 : Math.max(0, e.w(v, s, t))
+    const w = e.needs?.some((k) => off.includes(k)) || skip?.includes(e.id) ? 0 : Math.max(0, e.w(v, s, t))
     return { e, w: boost && HARM.has(e.id) ? w * (1 + 1.6 * boost) : w }
   }).filter((x) => x.w > 0.001)
 }
@@ -404,10 +404,16 @@ function adversityNotes(v, t0, t1, note) {
 
 // Pick n different events, weighted, without replacement. Also returns the
 // weight of every possible event, so each branch can carry its true odds.
-function pickEvents(v, s, t, r, n) {
-  const pool = eventWeights(v, s, t)
+// skip: events that can't happen; force: events that must be among the picks
+// (if they can happen at all). Both empty = exactly the old draw.
+function pickEvents(v, s, t, r, n, skip, force) {
+  const pool = eventWeights(v, s, t, skip)
   const all = pool.reduce((a, x) => a + x.w, 0)
   const chosen = []
+  for (const id of force ?? []) {
+    const i = pool.findIndex((x) => x.e.id === id)
+    if (i >= 0 && chosen.length < n) chosen.push(...pool.splice(i, 1))
+  }
   while (chosen.length < n && pool.length) {
     const total = pool.reduce((a, x) => a + x.w, 0)
     let roll = r() * total
@@ -460,6 +466,53 @@ function applyMilestone(s, m, t, note) {
 // Milestones that fall in (t0, t1].
 const due = (milestones, t0, t1) => milestones.filter((m) => m.at > t0 && m.at <= t1)
 
+// ---------- node classifications ----------
+// Every step of a reality is one of five kinds. The kind decides what a person
+// can change there (Level 2) and which steps they can add (Level 3). Shapes,
+// not colours, mark them, so they never clash with the ending colours.
+export const NODE_CLASSES = {
+  decision: { name: 'Decision', mark: '◆', text: 'A choice you make.' },
+  action: { name: 'Action', mark: '▸', text: 'Something you do.' },
+  opportunity: { name: 'Opportunity', mark: '✦', text: 'A door that opens. You can take it or pass.' },
+  external: { name: 'External event', mark: '⚡', text: 'Done to you by the world. You can prepare for it, not choose it.' },
+  outcome: { name: 'Emergent outcome', mark: '●', text: 'What builds up over many steps, such as how a reality ends.' },
+}
+export const CLASS_ORDER = ['decision', 'action', 'opportunity', 'external', 'outcome']
+
+// Which kind each event is. Review this table when events are added.
+export const EVENT_CLASS = {
+  steady: 'action', pivot: 'action', compound: 'action', recalibrate: 'action', commitment: 'action',
+  flagship: 'opportunity', viral: 'opportunity', intro: 'opportunity', aiBoost: 'opportunity',
+  easyMoney: 'opportunity', moonWin: 'opportunity', inflection: 'opportunity',
+  priceWar: 'external', copycat: 'external', incumbent: 'external', platform: 'external', compliance: 'external',
+  obsolete: 'external', capitalDry: 'external', health: 'external', keyLoss: 'external', squeeze: 'external',
+  moonLoss: 'outcome', // the cost of a bet already made, not a new choice
+}
+
+// A step's kind: the first-step directions and every what-if are decisions; Now has none.
+export function classOf(node) {
+  if (!node || node.depth === 0) return null
+  if (node.forked || node.event?.id?.startsWith('dir-')) return 'decision'
+  return EVENT_CLASS[node.event?.id] ?? 'action'
+}
+
+// ---------- what-ifs ----------
+// A what-if at a node used to be only a set of levers. It can now also carry
+// events to skip or force, resources to add and a constraint (a fixed moment for
+// that branch only). A plain set of levers still means "levers only", so every
+// saved what-if keeps working.
+export const asIntervention = (f) => (f?.__fork ? f : { vars: f })
+
+function withResources(state, res) {
+  const s = { ...state }
+  if (res.runway) s.runway += res.runway
+  if (res.wealth) s.wealth *= Math.max(0.05, 1 + res.wealth)
+  if (res.energy) s.energy += res.energy
+  if (res.stress) s.stress += res.stress
+  settle(s)
+  return s
+}
+
 // ---------- growing the tree ----------
 
 // words: the scenario's own names for events and traps (see variables.js).
@@ -475,20 +528,29 @@ export function grow(vars, seed, forks = {}, horizon = HORIZON.def, words = {}, 
   // p      = share of this map (siblings share their parent's p; sums to 1 across a step)
   // stepP  = true chance of this branch's event at its step, among every possible event
   // pathP  = true chance of this exact sequence of events
-  const visit = (id, parent, depth, state, effVars, inFork, p, localP, event, notes, stepP, pathP, direction) => {
+  // ctx: what a what-if above changed for this whole branch: events skipped, milestones.
+  const visit = (id, parent, depth, state, effVars, inFork, p, localP, event, notes, stepP, pathP, direction, ctx = { skip: [], ms: milestones }) => {
     const forked = Boolean(forks[id])
+    let force = null
     if (forked) {
-      effVars = forks[id]
+      const fk = asIntervention(forks[id])
+      if (fk.vars) effVars = fk.vars
       inFork = true
+      if (fk.resources) state = withResources(state, fk.resources)
+      if (fk.skip?.length) ctx = { ...ctx, skip: [...new Set([...ctx.skip, ...fk.skip])] }
+      if (fk.constraint) ctx = { ...ctx, ms: [...ctx.ms, { id: `c-${id}`, kind: 'filter', ...fk.constraint }].sort((a, b) => a.at - b.at) }
+      if (fk.force?.length) force = fk.force
     }
     const node = {
       id, parent, depth, t: STEPS[depth], state, event, notes, p, localP, forked, stepP, pathP, direction,
+      ...(ctx.skip.length ? { skip: ctx.skip } : {}), ...(ctx.ms !== milestones ? { ms: ctx.ms } : {}),
       vol: state.n ? Math.sqrt(state.sq / state.n) : 0,
       vars: effVars, children: [],
       archetype: depth === 0 ? 'origin' : archetypeOf(state, STEPS[depth], effVars),
       score: scoreOf(state, STEPS[depth], effVars?.__w),
       strain: strainOf(state),
     }
+    node.cls = classOf(node)
     nodes[id] = node
     if (depth === STEPS.length - 1) return
     const t = STEPS[depth + 1]
@@ -506,7 +568,7 @@ export function grow(vars, seed, forks = {}, horizon = HORIZON.def, words = {}, 
         drift(s, dv, dt, t)
         adversityNotes(dv, STEPS[depth], t, note)
         rules(s, dv, t, cr, note)
-        for (const m of due(milestones, STEPS[depth], t)) applyMilestone(s, m, t, note)
+        for (const m of due(ctx.ms, STEPS[depth], t)) applyMilestone(s, m, t, note)
         settle(s)
         const lr = Math.log(s.wealth / state.wealth)
         s.sq += lr * lr
@@ -515,14 +577,14 @@ export function grow(vars, seed, forks = {}, horizon = HORIZON.def, words = {}, 
         const w = Math.max(1, d.weight) / tot
         visit(childId, id, 1, s, d.levers, false, p * w, w,
           { id: `dir-${i}`, label: `Go for ${d.label}`, text: `You commit to ${d.label}. Everything after this grows from that choice.` },
-          childNotes, w, pathP * w, i)
+          childNotes, w, pathP * w, i, ctx)
       })
       return
     }
     const v = normalise(effVars)
     const r = rngFor(seed, id)
     const branching = inFork ? Math.min(FORK_MAX, plan[depth] + FORK_EXTRA) : plan[depth]
-    const { chosen: picks, all } = pickEvents(v, state, t, r, branching)
+    const { chosen: picks, all } = pickEvents(v, state, t, r, branching, ctx.skip, force)
     const total = picks.reduce((a, x) => a + x.w, 0)
     picks.forEach(({ e, w }, i) => {
       const childId = `${id}.${i}`
@@ -534,14 +596,14 @@ export function grow(vars, seed, forks = {}, horizon = HORIZON.def, words = {}, 
       adversityNotes(v, STEPS[depth], t, note)
       e.apply(s, v, cr, note)
       rules(s, v, t, cr, note)
-      for (const m of due(milestones, STEPS[depth], t)) applyMilestone(s, m, t, note)
+      for (const m of due(ctx.ms, STEPS[depth], t)) applyMilestone(s, m, t, note)
       settle(s)
       const lr = Math.log(s.wealth / state.wealth)
       s.sq += lr * lr
       s.n += 1
       node.children.push(childId)
       visit(childId, id, depth + 1, s, effVars, inFork, p * (w / total), w / total,
-        { id: e.id, label: words.events?.[e.id]?.label ?? e.label, text: words.events?.[e.id]?.text ?? e.text }, childNotes, w / all, pathP * (w / all), direction)
+        { id: e.id, label: words.events?.[e.id]?.label ?? e.label, text: words.events?.[e.id]?.text ?? e.text }, childNotes, w / all, pathP * (w / all), direction, ctx)
     })
   }
 
@@ -608,16 +670,17 @@ export function simulate(tree, nodeId, seed, runs = 2000) {
       const from = starts[si]
       const v = vs[si]
       const s = { ...from.state }
+      const ms = from.ms ?? tree.milestones ?? []
       for (let d = from.depth + 1; d <= last; d++) {
         const t = steps[d]
-        const pool = eventWeights(v, s, t)
+        const pool = eventWeights(v, s, t, from.skip)
         let roll = r() * pool.reduce((a, x) => a + x.w, 0)
         let i = 0
         while (i < pool.length - 1 && roll > pool[i].w) roll -= pool[i++].w
         drift(s, v, t - steps[d - 1], t)
         pool[i].e.apply(s, v, r, noop)
         rules(s, v, t, r, noop)
-        for (const m of due(tree.milestones ?? [], steps[d - 1], t)) applyMilestone(s, m, t, noop)
+        for (const m of due(ms, steps[d - 1], t)) applyMilestone(s, m, t, noop)
         settle(s)
       }
       counts[archetypeOf(s, steps[last], v)] += 1

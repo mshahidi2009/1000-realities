@@ -7,6 +7,8 @@ import { boxChanged, boxOf, buildCompare, buildPossibilities, routeView, separat
 import {
   ARCHETYPES,
   ARCHETYPE_ORDER,
+  CLASS_ORDER,
+  NODE_CLASSES,
   EVENTS,
   HORIZON,
   clampHorizon,
@@ -249,6 +251,7 @@ export default function App() {
   const [focusId, setFocusId] = useState('r')
   const [selectedId, setSelectedId] = useState('r')
   const [editingFork, setEditingFork] = useState(null)
+  const [showKinds, setShowKinds] = useState(false) // the key to the five kinds of step
   const [sprout, setSprout] = useState({ root: 'r', depth: 0 })
   const initialLayout = useMemo(loadLayout, [])
   // On a phone the map comes first: both sheets start closed.
@@ -313,7 +316,8 @@ export default function App() {
     // Adversarial events ride along in every set of levers, so every branch and what-if feels them.
     const adv = adversityLevers(scenario.adversity)
     const lev = (vals) => ({ ...toLevers(words, valuesFor(words, vals)), __adv: adv, __w: weights })
-    const forkLevers = Object.fromEntries(Object.entries(committed.forks).map(([id, f]) => [id, lev(f)]))
+    // A what-if is either slider values (saved before milestone 1) or an intervention: { __fork: 2, vars?, skip?, force?, resources?, constraint? }.
+    const forkLevers = Object.fromEntries(Object.entries(committed.forks).map(([id, f]) => [id, f?.__fork ? { ...f, vars: f.vars ? lev(f.vars) : undefined } : lev(f)]))
     const base = lev(committed.vars)
     // The directions the user is weighing: each is a first branch with its own levers.
     const directions = (scenario.directions ?? [])
@@ -1117,7 +1121,7 @@ export default function App() {
     const n = tree.nodes[selected]
     // A what-if starts from the settings in force at this point: the nearest what-if above it, or the base.
     const from = pathTo(tree, n.id).reverse().find((id) => forks[id])
-    const start = valuesFor(words, from ? forks[from] : vars)
+    const start = valuesFor(words, (from && forkValues(forks[from])) || vars)
     setForks((f) => ({ ...f, [n.id]: start }))
     setCommitted((c) => ({ ...c, forks: { ...c.forks, [n.id]: start } }))
     setEditingFork(n.id)
@@ -1139,10 +1143,10 @@ export default function App() {
   const onScenarioMilestones = (f) => setScenario((sc) => ({ ...sc, milestones: f(sc.milestones ?? []) }))
 
   // The variables panel edits the base settings, or the what-if being edited.
-  const editingVars = valuesFor(words, editingFork && forks[editingFork] ? forks[editingFork] : vars)
+  const editingVars = valuesFor(words, (editingFork && forkValues(forks[editingFork])) || vars)
   const setVar = (key, value) => {
     if (editingFork && forks[editingFork]) {
-      setForks((f) => ({ ...f, [editingFork]: { ...f[editingFork], [key]: value } }))
+      setForks((f) => ({ ...f, [editingFork]: f[editingFork].__fork ? { ...f[editingFork], vars: { ...valuesFor(words, f[editingFork].vars ?? vars), [key]: value } } : { ...f[editingFork], [key]: value } }))
     } else {
       setVars((v) => ({ ...v, [key]: value }))
     }
@@ -1912,6 +1916,7 @@ export default function App() {
           </div>
         ) : (
           <div className="legend">
+            {showKinds && !phone && <ClassKey onClose={() => setShowKinds(false)} />}
             {ARCHETYPE_ORDER.map((a) => (
               <button
                 key={a}
@@ -1923,6 +1928,11 @@ export default function App() {
                 {ARCHETYPES[a].name}
               </button>
             ))}
+            {!showKinds && !phone && (
+              <button className="legend-item kinds" onClick={() => setShowKinds(true)} title="Each step is a decision, an action, an opportunity, an outside event or an emergent outcome">
+                ◆ Kinds of step
+              </button>
+            )}
             <span className="hint">
               {view === 'possibilities'
                 ? 'Each dot is one ending · near the core = likely and steady · outer shell = long shots and wild swings · each band is one kind of ending · click a dot or a name'
@@ -2122,6 +2132,9 @@ function storeReading(key, reading) {
     /* private mode: just don't keep it */
   }
 }
+
+// The slider values a what-if carries: the whole what-if if saved before milestone 1, else its vars (or none).
+const forkValues = (f) => (f?.__fork ? f.vars ?? null : f ?? null)
 
 const READ_FAIL = {
   not_configured: "Reading with Claude isn't switched on yet, so this is what the free reader found.",
@@ -2389,7 +2402,7 @@ function Directions({ scenario, onScenario }) {
   const total = list.reduce((a, d) => a + Math.max(1, d.lean ?? 50), 0)
   return (
     <div className="directions">
-      <small className="sc-sub">Directions you're weighing</small>
+      <small className="sc-sub">Directions you're weighing <InputTag tag="priority" /></small>
       {found.length > 0 && list.length < MAX_DIRECTIONS && (
         <div className="dir-found">
           <span>From your description:</span>
@@ -2507,6 +2520,16 @@ function DirectionCompare({ tree, onSelect, sameTraits }) {
 }
 
 function VariablesPanel({ weights, view, onView, values, onChange, groups, words, scenario, onScenario, realities, phone, editingFork, onStopEditing, onHide, onReset, horizon, onHorizon, milestones, onMilestones }) {
+  // Evidence or assumption, per input; saved with the scenario. Hidden while editing a what-if, which is hypothetical anyway.
+  const facts = scenario.facts ?? {}
+  const tagOf = (k) => (facts[k] ? 'evidence' : 'assumption')
+  const flipFact = (k) => onScenario((sc) => {
+    const next = { ...(sc.facts ?? {}) }
+    if (next[k]) delete next[k]
+    else next[k] = true
+    return { ...sc, facts: next }
+  })
+  const tag = (k) => (editingFork ? null : <InputTag tag={tagOf(k)} onToggle={() => flipFact(k)} />)
   // Custom: any horizon from 3 months to 30 years, typed in months or years.
   const [customHorizon, setCustomHorizon] = useState(false)
   const [editWords, setEditWords] = useState(false)
@@ -2732,6 +2755,7 @@ function VariablesPanel({ weights, view, onView, values, onChange, groups, words
                   onChange={(e) => onMilestones((ms) => ms.map((x) => (x.id === m.id ? { ...x, label: e.target.value } : x)))}
                 />
                 <output>{m.at > horizon ? 'beyond horizon' : timeLabel(m.at)}</output>
+                {tag(`mil:${m.id}`)}
               </div>
               <input
                 type="range"
@@ -2779,6 +2803,7 @@ function VariablesPanel({ weights, view, onView, values, onChange, groups, words
                     <button className={v.on ? 'switch on' : 'switch'} onClick={() => toggle(v.key)} title={v.on ? 'Switch off' : 'Switch on'} aria-label="On or off" />
                     <input className="text inline" placeholder="Name it, e.g. Partner's support" value={v.label === 'My variable' ? '' : v.label} onChange={(e) => setExtra(v.key, { label: e.target.value })} />
                     <output>{values[v.key] ?? 50}</output>
+                    {v.on && tag(`var:${v.key}`)}
                   </div>
                   <label className="effect">
                     What it does:
@@ -2821,6 +2846,7 @@ function VariablesPanel({ weights, view, onView, values, onChange, groups, words
                   <label htmlFor={`v-${v.key}`}>{v.label}</label>
                 )}
                 {v.kind !== 'choice' && <output>{values[v.key]}</output>}
+                {v.on && tag(`var:${v.key}`)}
               </div>
               {v.kind === 'choice' ? (
                 <div className="pills" role="group" aria-label={v.label}>
@@ -2950,6 +2976,7 @@ function RealityPanel({ sameTraits, metric, tree, seed, nodeId, focusId, onSelec
   // Odds come from Monte Carlo: thousands of full timelines from this point.
   const [bigRun, setBigRun] = useState(false)
   useEffect(() => setBigRun(false), [nodeId, tree])
+  const [kinds, setKinds] = useState(false) // the key to the five kinds of step, opened from the chip
   const mcFrom = isLeaf ? focusId : nodeId
   const mc = useMemo(() => simulate(tree, mcFrom, seed, bigRun ? 10000 : 2000), [tree, mcFrom, seed, bigRun])
 
@@ -2965,9 +2992,11 @@ function RealityPanel({ sameTraits, metric, tree, seed, nodeId, focusId, onSelec
         </button>
       </div>
       <h2>{n.depth === 0 ? 'Now' : `${tree.labels[n.depth]}: ${n.event.label}`}</h2>
+      {n.cls && <ClassChip cls={n.cls} onClick={() => setKinds((k) => !k)} open={kinds} />}
+      {kinds && <ClassKey onClose={() => setKinds(false)} />}
       {n.depth > 0 && (
         <p className="muted">
-          This exact path: {oneIn(n.pathP)} · this step: {pct(n.stepP)} likely
+          This exact path: {oneIn(n.pathP)} · this step: {pct(n.stepP)} likely <InputTag tag="computed" />
         </p>
       )}
 
@@ -3045,6 +3074,7 @@ function RealityPanel({ sameTraits, metric, tree, seed, nodeId, focusId, onSelec
                   <span className="what" style={{ color: ARCHETYPES[s.archetype].color }}>
                     {s.event.label}
                   </span>
+                  {s.cls && <ClassChip cls={s.cls} small />}
                   <span className="why">{s.event.text}</span>
                   {s.forked && <span className="trap fork">◆ What-if starts here</span>}
                   {s.notes.map((t) => (
@@ -3203,6 +3233,7 @@ function WhatMatters({ words, weights, custom, onScenario, hasDirections, view, 
       <div className="var-head">
         <label>What matters to you</label>
         <small>{custom ? 'Your weights' : `Usual for ${words.type.name.toLowerCase()}`}</small>
+        <InputTag tag="priority" />
       </div>
       {CRITERIA.map(([k, label]) => (
         <div className="value-row" key={k}>
@@ -3227,6 +3258,51 @@ function WhatMatters({ words, weights, custom, onScenario, hasDirections, view, 
       </div>
       <small className="note">A future ends well for you when it scores {GOOD_SCORE} or more out of 100 on these. The answer cards and Details use that score.</small>
     </section>
+  )
+}
+
+// Where an input comes from. Evidence and assumption can be switched by the person;
+// priority (what matters, the lean) and computed (odds, scores) are fixed.
+const TAGS = {
+  evidence: { name: 'evidence', text: 'A fact you entered or confirmed. Tap to mark it as an assumption again.' },
+  assumption: { name: 'assumption', text: "A guess or a default you haven't confirmed. Tap to mark it as a fact." },
+  priority: { name: 'priority', text: 'What matters to you, or how much you lean toward a direction.' },
+  computed: { name: 'computed', text: 'Worked out by the simulation from your inputs, not from real-world data.' },
+}
+function InputTag({ tag, onToggle }) {
+  const t = TAGS[tag]
+  if (onToggle) return <button type="button" className={`in-tag ${tag}`} onClick={onToggle} title={t.text} aria-pressed={tag === 'evidence'}>{t.name}</button>
+  return <span className={`in-tag ${tag}`} title={t.text}>{t.name}</span>
+}
+
+// What kind of step a node is: decision, action, opportunity, external event or emergent outcome.
+function ClassChip({ cls, small, onClick, open }) {
+  const c = NODE_CLASSES[cls]
+  if (!c) return null
+  if (onClick)
+    return (
+      <button type="button" className="cls-chip" onClick={onClick} aria-expanded={open} title={`${c.name}: ${c.text} Tap for all five kinds.`}>
+        <b aria-hidden="true">{c.mark}</b> {c.name}
+      </button>
+    )
+  return (
+    <span className={small ? 'cls-chip small' : 'cls-chip'} title={`${c.name}: ${c.text}`}>
+      <b aria-hidden="true">{c.mark}</b> {c.name}
+    </span>
+  )
+}
+
+// The five kinds of step, for the legend.
+function ClassKey({ onClose }) {
+  return (
+    <div className="cls-key" role="note">
+      {CLASS_ORDER.map((k) => (
+        <span key={k} title={NODE_CLASSES[k].text}>
+          <b aria-hidden="true">{NODE_CLASSES[k].mark}</b> {NODE_CLASSES[k].name}
+        </span>
+      ))}
+      <button className="icon" onClick={onClose} title="Hide the kinds of step" aria-label="Hide the kinds of step">×</button>
+    </div>
   )
 }
 
