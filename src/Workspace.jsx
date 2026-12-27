@@ -1,4 +1,4 @@
-// The account workspace: the zoomed-out view of everything kept in the account.
+// The workspace: the zoomed-out view of everything kept in the account, or, without one, in this browser.
 // Plans you pinned, realities you saved and your environments (saved scenarios),
 // with a way back into the modeling session at every level.
 // Data lives in each environment's row; App.jsx owns the environment on the map.
@@ -17,18 +17,23 @@ const PAGES = [
 const when = (t) => new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
 const plural = (n, w, many = `${w}s`) => `${n} ${n === 1 ? w : many}`
 
-export default function Workspace({ phone, env, liveSaved, user, onClose, onOpenEnv, onOpenItem, onUpdateItem, onNewEnv, onSignOut }) {
+export default function Workspace({ phone, env, liveSaved, user, onClose, onOpenEnv, onOpenItem, onUpdateItem, onNewEnv, onSignOut, onSignIn }) {
+  const local = !user
   const [rows, setRows] = useState(null)
   const [failed, setFailed] = useState(false)
   const [page, setPage] = useState('overview')
   const [planRef, setPlanRef] = useState(null) // { envId, itemId } of the plan open in the workspace
   useEffect(() => {
+    if (local) return
     listWorkspace()
       .then((rs) => setRows(rs.map((r) => ({ ...r, saved: withKeys(r.saved) }))))
       .catch(() => setFailed(true))
   }, [])
   // The environment on the map is fresher than the account copy, so its items come from the map.
-  const envs = useMemo(() => (rows ?? []).map((r) => (r.id === env?.id ? { ...r, saved: liveSaved } : r)), [rows, env?.id, liveSaved])
+  const envs = useMemo(
+    () => (local ? [{ ...env, saved: liveSaved, updated_at: Date.now() }] : (rows ?? []).map((r) => (r.id === env?.id ? { ...r, saved: liveSaved } : r))),
+    [local, rows, env?.id, env?.name, liveSaved]
+  )
   const all = envs.flatMap((e) => (Array.isArray(e.saved) ? e.saved : []).map((it) => ({ it, env: e })))
   // One entry per plan: an item can hold a Pursuit plan and a Defense plan.
   const plans = all.flatMap((x) => plansOf(x.it).map((pl) => ({ ...x, ...pl }))).sort((a, b) => b.it.updated - a.it.updated)
@@ -64,7 +69,7 @@ export default function Workspace({ phone, env, liveSaved, user, onClose, onOpen
 
   const body = failed ? (
     <p className="ws-note">Couldn't load your workspace. Check your connection and try again.</p>
-  ) : !rows ? (
+  ) : !rows && !local ? (
     <p className="ws-note">Loading your workspace…</p>
   ) : open ? (
     <PlanPage
@@ -80,7 +85,7 @@ export default function Workspace({ phone, env, liveSaved, user, onClose, onOpen
     <>
       {page === 'overview' && (
         <>
-          <Head eyebrow="My workspace" title="Overview" text="Everything you keep in your account. Act on a plan, revisit a reality you saved, or go back to modeling." />
+          <Head eyebrow="My workspace" title="Overview" text={`Everything you keep ${local ? 'on this device' : 'in your account'}. Act on a plan, revisit a reality you saved, or go back to modeling.`} />
           <section className="ws-card ws-session">
             <div>
               <span className="ws-eyebrow">Modeling session</span>
@@ -139,7 +144,7 @@ export default function Workspace({ phone, env, liveSaved, user, onClose, onOpen
       )}
       {page === 'environments' && (
         <>
-          <Head eyebrow="My workspace" title="Environments" text="Your saved scenarios. Each one keeps its decision, inputs, what-ifs and everything saved inside it." action={<button className="primary" onClick={onNewEnv}>+ New environment</button>} />
+          <Head eyebrow="My workspace" title="Environments" text="Your saved scenarios. Each one keeps its decision, inputs, what-ifs and everything saved inside it." action={!local ? <button className="primary" onClick={onNewEnv}>+ New environment</button> : onSignIn && <button className="primary" onClick={onSignIn}>Sign up to keep more than one</button>} />
           <div className="ws-grid">{envs.map((e) => <EnvCard key={e.id} e={e} current={e.id === env?.id} onOpen={() => (e.id === env?.id ? onClose() : onOpenEnv(e.id))} />)}</div>
         </>
       )}
@@ -169,8 +174,8 @@ export default function Workspace({ phone, env, liveSaved, user, onClose, onOpen
             </button>
           ))}
           <div className="ws-foot muted">
-            {user?.email}
-            {onSignOut && <SignOut onSignOut={onSignOut} />}
+            {local ? <LocalNote onSignIn={onSignIn} /> : user.email}
+            {!local && onSignOut && <SignOut onSignOut={onSignOut} />}
           </div>
         </nav>
       )}
@@ -198,7 +203,12 @@ export default function Workspace({ phone, env, liveSaved, user, onClose, onOpen
           ))}
         </nav>
         {body}
-        {phone && onSignOut && (
+        {phone && local && (
+          <div className="ws-foot phone muted">
+            <LocalNote onSignIn={onSignIn} />
+          </div>
+        )}
+        {phone && !local && onSignOut && (
           <div className="ws-foot phone muted">
             Signed in as {user?.email}
             <SignOut onSignOut={onSignOut} />
@@ -639,6 +649,20 @@ export function Checklist({ steps, onToggle, onDoing }) {
         </li>
       ))}
     </ol>
+  )
+}
+
+// Without an account: where the work is, and the way to keep it.
+function LocalNote({ onSignIn }) {
+  return (
+    <>
+      Saved on this device only
+      {onSignIn && (
+        <div className="ws-signout">
+          <button onClick={onSignIn}>Sign up or log in</button>
+        </div>
+      )}
+    </>
   )
 }
 

@@ -94,6 +94,7 @@ export const workCleared = () => {
 export async function signOutAndClear() {
   try {
     for (const k of WORK) localStorage.removeItem(k)
+    sessionStorage.clear()
   } catch { /* storage unavailable */ }
   await signOut()
   window.location.replace('/')
@@ -105,6 +106,7 @@ export async function deleteAccount() {
   await signOut()
   try {
     for (const k of Object.keys(localStorage)) if (k.startsWith('1000-realities:')) localStorage.removeItem(k)
+    sessionStorage.clear()
   } catch { /* storage unavailable */ }
   // Reload so nothing still in memory is saved back to this device.
   window.location.replace('/')

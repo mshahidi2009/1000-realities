@@ -101,6 +101,40 @@ function Screen({ children, reading, onRead }) {
   )
 }
 
+// Skipped for someone coming back to work in this browser, and once they've entered in this tab.
+const ENTERED = '1000-realities:entered'
+function startsOnMap() {
+  try {
+    if (sessionStorage.getItem(ENTERED)) return true
+    const sc = JSON.parse(localStorage.getItem('1000-realities:v1'))?.scenario
+    return Boolean(sc?.name?.trim() || sc?.story?.trim() || JSON.parse(localStorage.getItem('1000-realities:saved:v1'))?.length)
+  } catch {
+    return false
+  }
+}
+
+// The front door: what this is, and one button into the map. No account needed.
+function Home({ onEnter, onLogIn }) {
+  const [reading, setReading] = useState(null)
+  return (
+    <Screen reading={reading} onRead={setReading}>
+      <h1>One decision, a thousand ways it could go.</h1>
+      <p className="auth-lede">Describe a choice you're facing and see the futures that branch from it: which are likely, which go well for you, and what you can do about each one.</p>
+      <button className="auth-go auth-enter" onClick={onEnter}>Explore the map</button>
+      <p className="auth-note">
+        No account needed. By entering, you confirm you're 18 or older and agree to the{' '}
+        <button className="auth-link" onClick={() => setReading('terms')}>User Agreement</button>. The{' '}
+        <button className="auth-link" onClick={() => setReading('privacy')}>Privacy Policy</button> explains what we collect.
+      </p>
+      {supabase && (
+        <div className="auth-more">
+          <button className="auth-link" onClick={onLogIn}>Log in or sign up</button>
+        </div>
+      )}
+    </Screen>
+  )
+}
+
 // reason: 'save' when they came here by saving something, otherwise null.
 function SignIn({ linkError, reason, onClose }) {
   const [mode, setMode] = useState('signup')
@@ -175,7 +209,7 @@ function SignIn({ linkError, reason, onClose }) {
       {reason === 'save' ? (
         <>
           <h1>Sign up to save your work.</h1>
-          <p className="auth-lede">Your map and saved realities go into your account, on any device. Until then, they stay in this browser only.</p>
+          <p className="auth-lede">Your map and saved realities go into your account, on any device. Until then, they stay on this device only.</p>
         </>
       ) : (
         <h1>One decision, a thousand ways it could go.</h1>
@@ -253,6 +287,11 @@ export default function AuthGate() {
   const [answer, setAnswer] = useState({ id: null, is: 'checking' }) // checking | yes | no | failed
   const [attempt, setAttempt] = useState(0)
   const [signIn, setSignIn] = useState(null) // null | 'open' | 'save': the sign-up screen, over the map
+  const [home, setHome] = useState(() => !startsOnMap())
+  const enter = () => {
+    try { sessionStorage.setItem(ENTERED, '1') } catch { /* storage unavailable */ }
+    setHome(false)
+  }
   const opened = useRef(false) // once the map is up it stays up, so nothing on it is lost while signing in
   const had = useRef(false)
 
@@ -287,7 +326,9 @@ export default function AuthGate() {
 
   const agreed = answer.id === user?.id ? answer.is : 'checking'
   useEffect(() => {
-    if (agreed === 'yes') setSignIn(null)
+    if (agreed !== 'yes') return
+    setSignIn(null)
+    enter()
   }, [agreed])
   const loading = <div className="auth-wait" role="status">Loading…</div>
 
@@ -299,7 +340,8 @@ export default function AuthGate() {
   const onSignOut = opened.current ? signOut : signOutAndClear
 
   let screen = null
-  if (!user) screen = signIn && <SignIn linkError={link.error} reason={signIn} onClose={() => { setSignIn(null); setLink({ done: true, error: null }) }} />
+  if (!user && home && !signIn) screen = <Home onEnter={enter} onLogIn={() => setSignIn('open')} />
+  else if (!user) screen = signIn && <SignIn linkError={link.error} reason={signIn} onClose={() => { enter(); setSignIn(null); setLink({ done: true, error: null }) }} />
   else if (agreed === 'checking') screen = loading
   else if (agreed === 'no') screen = <AgreeAgain user={user} onDone={() => setAnswer({ id: user.id, is: 'yes' })} onSignOut={onSignOut} />
   else if (agreed === 'failed') {

@@ -76,9 +76,10 @@ npm run dev     # http://localhost:5180
 
 ## Accounts
 
-The map opens without an account, and the work stays in that browser. Saving something opens the
-sign-up screen; after signing up, the map on screen goes into the new account. Signing out clears
-the device.
+The home page leads straight into the map, with no account. Guests can save realities and make and
+track plans in the workspace; it all stays in that browser. Sign-up is offered the first time they
+save something in a visit; after signing up, the map on screen goes into the new account, which adds
+syncing and more than one environment. Signing out clears the device.
 
 People sign up or log in with a one-time code or link sent to their email (Supabase Auth; no
 passwords). Signing up requires ticking the User Agreement and the Privacy Policy, which are also

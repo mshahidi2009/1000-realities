@@ -16,7 +16,7 @@ const STATE = 'Florida'
 export const DOCS = {
   terms: {
     title: 'User Agreement',
-    intro: `Effective ${EFFECTIVE}. This agreement is between you and ${OPERATOR} ("we", "us"), and covers your use of 1000 Realities (the "App") on the web and in app stores. By ticking the box and creating an account, you agree to it. If you don't agree, don't use the App.`,
+    intro: `Effective ${EFFECTIVE}. This agreement is between you and ${OPERATOR} ("we", "us"), and covers your use of 1000 Realities (the "App") on the web and in app stores. By entering the App from its home page, or by ticking the box and creating an account, you agree to it. If you don't agree, don't use the App.`,
     sections: [
       ['1. Who can use the App', 'You must be at least 18 years old and able to enter into a contract. If you use the App for an organization, you confirm that you may accept this agreement for it.'],
       ['2. Your account', 'You sign in with a one-time code or link sent to your email. Keep access to that email secure, because anyone who can read it can sign in as you. Tell us promptly if you think someone else has used your account. You can delete your account in the App at any time.'],
@@ -63,7 +63,7 @@ export const DOCS = {
         'No email? Check your spam folder, wait a minute and ask for a new code. Codes expire after a short time.',
         'The link opens the website. In the iPhone app, type the code instead.',
       ]],
-      ['Using the App without an account', 'You can explore the map without signing up. Your work stays in that browser only, and clearing the browser\'s data removes it. When you save something, the App invites you to sign up, and your map goes into your new account.'],
+      ['Using the App without an account', 'Press Explore the map on the home page. You can use the map, save realities, and make and track plans in the workspace without signing up. Your work stays on that device only, and clearing the browser\'s data or deleting the app removes it. An account keeps it on all your devices and lets you have more than one environment. When you sign up, your map goes into your new account.'],
       ['Your environments', 'An environment is one scenario with its settings, saved realities and plans. While you are signed in, changes save to your account on their own, and you can open them on any device. Open the account panel to rename, open, copy or delete them.'],
       ['Read my scenario', 'This sends your scenario name and description to Anthropic\'s Claude AI, which suggests options, fixed moments, pressures and the best layout. The App asks your permission the first time. There is a daily limit on readings; the free reader keeps working without it. To withdraw permission, open the account panel and choose Stop sending descriptions to Claude.'],
       ['Deleting your account', 'Open the account panel and choose Delete account. This removes your account and all your environments for good, on every device. If you can\'t sign in, email us from the address you used and we will delete it for you.'],

@@ -59,7 +59,7 @@ export default function SavedPanel({ items, currentKey, phone, onOpen, onPlan, o
         ))
       )}
       {phone && items.length > 0 && <p className="muted small">Plans open on a computer, where there's room for the whole path.</p>}
-      <p className="muted small saved-foot">Saved in this browser only.</p>
+      <p className="muted small saved-foot">Saved with this map.</p>
     </aside>
   )
 }

@@ -48,9 +48,13 @@ To do (owner):
 - Codemagic: connect the GitHub repo, add the App Store Connect key, set `APP_STORE_APPLE_ID` in `codemagic.yaml`. Push a tag starting `ios-` to build.
 - App privacy answers: email address (account), user content (scenarios), linked to the user, not used for tracking. Descriptions are sent to Anthropic only with permission.
 - Screenshots: iPhone 6.9" and iPad 13" (or make the app iPhone-only to skip iPad).
-- Review notes: a demo account. Sign-in is by emailed code, so give the reviewer an account Apple can get a code for, or set up a review login.
+- Review notes: paste the text under "Notes for the reviewer" below, and add a demo login for the account features (Apple asks for one whenever an app has accounts; sign-in is by emailed code, so this still needs setting up).
 
 Decided:
-- The map opens without an account (guideline 5.1.1). Saving a reality, a set or a plan opens sign-up, with both agreements. Declining keeps the work in that browser.
+- Nobody needs an account (guideline 5.1.1). The home page has one button into the map; saving, plans and the workspace work without signing up. An account adds syncing across devices and more than one environment. The reviewed app is the same as the released one (guideline 2.3.1 forbids hidden differences).
+
+Notes for the reviewer:
+
+> No login is needed. Press "Explore the map" on the home page. Name a scenario under Inputs, tap a point on the map, then open Build under Reality to make a Pursuit or Defense plan and pin it. It appears under Workspace. The first time you save, the app offers an account; "Keep exploring without an account" dismisses it. An account is optional and only adds syncing across devices and more than one environment. It is free, and there are no in-app purchases. "Read my scenario" asks permission before sending the scenario's name and description to Anthropic's Claude AI. To delete an account: account button (under More on iPhone), then Delete account.
 
 Updating the iPhone app after web changes: `npm run ios:sync` (needs Node 24, fetched automatically).
