@@ -221,7 +221,7 @@ export default function Workspace({ phone, env, liveSaved, user, onClose, onOpen
     <div className={phone ? 'workspace phone' : 'workspace'} role="dialog" aria-label="My workspace">
       {!phone && (
         <nav className="ws-side" aria-label="Workspace">
-          <div className="ws-brand">1000 Realities</div>
+          <div className="ws-brand"><span className="brand">1000 Realities</span></div>
           <button className="ws-back" onClick={onClose}>
             ← Back to the map
           </button>
