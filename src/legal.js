@@ -54,6 +54,22 @@ export const DOCS = {
       ['17. Contact', `${OPERATOR}, ${ADDRESS}. Email: ${CONTACT}.`],
     ],
   },
+  support: {
+    title: 'Help and support',
+    intro: `Questions, problems or ideas: email ${CONTACT} and tell us what you were doing, what you expected and what happened. A screenshot helps.`,
+    sections: [
+      ['Signing in', [
+        'Enter your email, and we send you a 6-digit code and a sign-in link. Use either one, once. There is no password.',
+        'No email? Check your spam folder, wait a minute and ask for a new code. Codes expire after a short time.',
+        'The link opens the website. In the iPhone app, type the code instead.',
+      ]],
+      ['Your environments', 'An environment is one scenario with its settings, saved realities and plans. While you are signed in, changes save to your account on their own, and you can open them on any device. Open the account panel to rename, open, copy or delete them.'],
+      ['Read my scenario', 'This sends your scenario name and description to Anthropic\'s Claude AI, which suggests options, fixed moments, pressures and the best layout. The App asks your permission the first time. There is a daily limit on readings; the free reader keeps working without it. To withdraw permission, open the account panel and choose Stop sending descriptions to Claude.'],
+      ['Deleting your account', 'Open the account panel and choose Delete account. This removes your account and all your environments for good, on every device. If you can\'t sign in, email us from the address you used and we will delete it for you.'],
+      ['Purchases', 'Purchases made through the App Store are billed by Apple. To ask for a refund, use reportaproblem.apple.com. Apple decides App Store refunds.'],
+      ['Contact', `${OPERATOR}, ${ADDRESS}. Email: ${CONTACT}.`],
+    ],
+  },
   privacy: {
     title: 'Privacy Policy',
     intro: `Effective ${EFFECTIVE}. This policy explains what 1000 Realities (the "App"), run by ${OPERATOR} ("we", "us"), collects, why, and what you can do about it.`,
@@ -78,7 +94,7 @@ export const DOCS = {
         'Anthropic: reads the description you send with "Read my scenario". Your email address is not included.',
         'An email delivery provider: sends your sign-in codes and links.',
       ], 'We may also disclose data if the law requires it, to protect people\'s rights or safety, or as part of a sale or merger of the business, in which case this policy continues to protect it.'],
-      ['6. AI readings', 'Pressing "Read my scenario" sends your description to Anthropic. You can use the rest of the App without it. Please leave out names, health details and anything else you would not want to share. Our server may hold a recent reading in temporary memory so that the same text isn\'t read twice. Anthropic handles the text under its own commercial terms and retention periods.'],
+      ['6. AI readings', 'The first time you press "Read my scenario", the App asks your permission before sending anything. With your permission, it sends the scenario name and description to Anthropic. You can withdraw permission at any time in the account panel (Stop sending descriptions to Claude), and you can use the rest of the App without it. Please leave out names, health details and anything else you would not want to share. Our server may hold a recent reading in temporary memory so that the same text isn\'t read twice. Anthropic handles the text under its own commercial terms and retention periods.'],
       ['7. How long we keep it', 'We keep your account details and environments until you delete them. You can delete a single environment at any time. Deleting your account removes your email address, environments and agreement records from our live database. Backups and provider logs expire on their own schedules. We may keep what the law requires us to keep.'],
       ['8. Your choices and rights', `You can delete your account in the App: open your environments, then choose Delete account. Depending on where you live, you may also have the right to access, correct, export or delete your data, to object to or restrict its use, to withdraw consent, and to complain to a data protection authority. Write to ${CONTACT} and we will answer within the time the law requires. We won't treat you differently for using these rights.`],
       ['9. Children', 'The App is for people aged 18 and over. We don\'t knowingly collect data from children. If you think a child has given us data, tell us and we will delete it.'],

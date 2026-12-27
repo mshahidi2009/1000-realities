@@ -58,7 +58,9 @@ export function LegalPage({ doc }) {
     <div className="legal-page">
       <nav>
         <a href="/">1000 Realities</a>
-        <a href={doc === 'terms' ? '/privacy' : '/terms'}>{DOCS[doc === 'terms' ? 'privacy' : 'terms'].title}</a>
+        {Object.keys(DOCS).filter((d) => d !== doc).map((d) => (
+          <a key={d} href={`/${d}`}>{DOCS[d].title}</a>
+        ))}
       </nav>
       <LegalText doc={doc} />
     </div>

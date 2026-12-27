@@ -32,3 +32,25 @@ The three levels of interaction with the realities on the map:
   desirable each outcome is to this person).
 - **User accounts**, as in Strategy Atlas. In their account a user sees their saved sessions
   and the live model of their environment.
+
+## Submission checklist
+
+Built (in the app):
+- In-app account deletion: account panel, Delete account. Removes the account, environments and agreement records.
+- User Agreement, Privacy Policy and Help and support pages at `/terms`, `/privacy` and `/support` on www.1000-realities.com. Use these as the App Store URLs.
+- Permission before "Read my scenario" sends anything to Anthropic, with a way to withdraw it in the account panel.
+- The iPhone and iPad app (Capacitor, folder `ios/`), bundle ID `com.areteonlabs.realities`, icon and launch screen.
+- `codemagic.yaml`: builds on Codemagic's Macs and uploads to TestFlight, so no Mac is needed.
+
+To do (owner):
+- D-U-N-S number, then the Apple Developer Program as Areteon Labs LLC ($99 a year).
+- App Store Connect: create the app with the bundle ID above. The bundle ID can't change after the first upload.
+- Codemagic: connect the GitHub repo, add the App Store Connect key, set `APP_STORE_APPLE_ID` in `codemagic.yaml`. Push a tag starting `ios-` to build.
+- App privacy answers: email address (account), user content (scenarios), linked to the user, not used for tracking. Descriptions are sent to Anthropic only with permission.
+- Screenshots: iPhone 6.9" and iPad 13" (or make the app iPhone-only to skip iPad).
+- Review notes: a demo account. Sign-in is by emailed code, so give the reviewer an account Apple can get a code for, or set up a review login.
+
+Review risk to decide on:
+- The map only opens after signing in. Apple guideline 5.1.1 asks that apps let people use features that don't need an account without signing in. Letting people try the map signed out, and asking them to sign in only to save, is the safer path.
+
+Updating the iPhone app after web changes: `npm run ios:sync` (needs Node 24, fetched automatically).

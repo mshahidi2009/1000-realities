@@ -1,9 +1,12 @@
 import { useState } from 'react'
 import { deleteAccount, signOut } from './auth.js'
+import { hasAiConsent, setAiConsent } from './consent.js'
+import { site } from './native.js'
 
 // Sign out, the legal pages, and deleting the account for good.
 export default function AccountSection({ email }) {
   const [step, setStep] = useState('idle') // idle | confirm | deleting | failed
+  const [aiOk, setAiOk] = useState(hasAiConsent)
   const remove = async () => {
     setStep('deleting')
     try {
@@ -18,8 +21,14 @@ export default function AccountSection({ email }) {
       {step === 'idle' ? (
         <div className="account-links">
           <button className="link" onClick={signOut}>Sign out</button>
-          <a className="link" href="/terms" target="_blank" rel="noreferrer">User Agreement</a>
-          <a className="link" href="/privacy" target="_blank" rel="noreferrer">Privacy Policy</a>
+          <a className="link" href={site('/terms')} target="_blank" rel="noreferrer">User Agreement</a>
+          <a className="link" href={site('/privacy')} target="_blank" rel="noreferrer">Privacy Policy</a>
+          <a className="link" href={site('/support')} target="_blank" rel="noreferrer">Help and support</a>
+          {aiOk && (
+            <button className="link" title="Read my scenario will ask again before sending anything" onClick={() => { setAiConsent(false); setAiOk(false) }}>
+              Stop sending descriptions to Claude
+            </button>
+          )}
           <button className="link danger" onClick={() => setStep('confirm')}>Delete account</button>
         </div>
       ) : (

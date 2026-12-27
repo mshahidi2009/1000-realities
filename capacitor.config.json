@@ -1,0 +1,22 @@
+{
+  "appId": "com.areteonlabs.realities",
+  "appName": "1000 Realities",
+  "webDir": "dist",
+  "backgroundColor": "#05070d",
+  "ios": {
+    "contentInset": "never",
+    "backgroundColor": "#05070d",
+    "scheme": "1000 Realities"
+  },
+  "plugins": {
+    "SplashScreen": {
+      "launchShowDuration": 600,
+      "backgroundColor": "#05070d",
+      "showSpinner": false
+    },
+    "StatusBar": {
+      "style": "DARK",
+      "overlaysWebView": true
+    }
+  }
+}

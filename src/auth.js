@@ -1,6 +1,7 @@
 // Sign-in with a one-time code or link, and the record of what each user agreed to.
 import { arrival, supabase } from './cloud.js'
 import { LEGAL_VERSION } from './legal.js'
+import { SITE } from './native.js'
 
 const cleanAddress = () => window.history.replaceState(null, '', window.location.pathname)
 
@@ -38,7 +39,7 @@ export async function sendCode(email, signUp) {
     email,
     options: {
       shouldCreateUser: signUp,
-      emailRedirectTo: `${window.location.origin}/`,
+      emailRedirectTo: `${SITE}/`,
       ...(signUp ? { data: { agreed_version: LEGAL_VERSION } } : {}),
     },
   })

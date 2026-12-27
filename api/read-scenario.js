@@ -87,11 +87,22 @@ function overLimit(ip) {
 
 const cache = new Map()
 
+// The iPhone app's pages come from capacitor://localhost, so it is allowed to call here too.
+const APP_ORIGINS = new Set(['capacitor://localhost'])
+
 export default async function handler(req, res) {
+  const fromApp = APP_ORIGINS.has(req.headers.origin)
+  if (fromApp) {
+    res.setHeader('Access-Control-Allow-Origin', req.headers.origin)
+    res.setHeader('Access-Control-Allow-Methods', 'POST')
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type')
+    res.setHeader('Vary', 'Origin')
+    if (req.method === 'OPTIONS') return res.status(204).end()
+  }
   if (req.method !== 'POST') return res.status(405).json({ error: 'method' })
   // Only this site's own pages may call it.
   const origin = req.headers.origin
-  if (origin && new URL(origin).host !== req.headers.host) return res.status(403).json({ error: 'origin' })
+  if (origin && !fromApp && new URL(origin).host !== req.headers.host) return res.status(403).json({ error: 'origin' })
   if (!process.env.ANTHROPIC_API_KEY) return res.status(503).json({ error: 'not_configured' })
 
   const story = String(req.body?.story ?? '').trim().slice(0, STORY_MAX)

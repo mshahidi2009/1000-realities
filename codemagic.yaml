@@ -1,0 +1,45 @@
+# Builds the iPhone app on Codemagic's Macs and uploads it to TestFlight,
+# so no Mac or Xcode is needed. Before the first build:
+#   1. In Codemagic: Teams > Integrations > App Store Connect, add an API key
+#      and name the integration "Areteon Labs" (or change the name below).
+#   2. Create the app in App Store Connect with the bundle ID below, then put
+#      its Apple ID (a number shown under App Information) in APP_STORE_APPLE_ID.
+#   3. In Codemagic: Code signing identities, let it create the distribution
+#      certificate and profile for com.areteonlabs.realities.
+workflows:
+  ios-testflight:
+    name: iPhone app to TestFlight
+    max_build_duration: 60
+    integrations:
+      app_store_connect: Areteon Labs
+    environment:
+      node: 24
+      xcode: latest
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: com.areteonlabs.realities
+      vars:
+        APP_STORE_APPLE_ID: "0000000000"
+    triggering:
+      events: [tag]
+      tag_patterns:
+        - pattern: 'ios-*'
+    scripts:
+      - name: Install
+        script: npm ci
+      - name: Build the app and copy it into the iPhone project
+        script: npm run build && npx cap sync ios
+      - name: Use the signing profiles
+        script: xcode-project use-profiles
+      - name: Next build number
+        script: |
+          LATEST=$(app-store-connect get-latest-testflight-build-number "$APP_STORE_APPLE_ID" || echo 0)
+          cd ios/App && agvtool new-version -all $((LATEST + 1))
+      - name: Build
+        script: xcode-project build-ipa --project ios/App/App.xcodeproj --scheme App
+    artifacts:
+      - build/ios/ipa/*.ipa
+    publishing:
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: true

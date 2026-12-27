@@ -35,6 +35,8 @@ import {
 import AccountPanel from './AccountPanel.jsx'
 import { accountsAvailable, supabase, createEnvironment, getEnvironment, listEnvironments, updateEnvironment, cleanName } from './cloud.js'
 import { readStory, cleanReading, storyKey, STORY_MAX } from './reader.js'
+import { hasAiConsent, setAiConsent } from './consent.js'
+import { site } from './native.js'
 import {
   DIRECTION_TRAITS,
   DIR_COLORS,
@@ -2168,10 +2170,13 @@ function StoryReader({ scenario, onScenario, horizon, onHorizon, onMilestones, v
     if (lay) onView(lay.view)
   }
 
-  const askClaude = async () => {
+  const [asking, setAsking] = useState(false) // showing the permission question
+  const askClaude = () => (hasAiConsent() ? readWithClaude() : setAsking(true))
+  const readWithClaude = async () => {
+    setAsking(false)
     setStatus({ state: 'reading', note: '' })
     try {
-      const r = await fetch('/api/read-scenario', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ story: story.slice(0, STORY_MAX) }) })
+      const r = await fetch(site('/api/read-scenario'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ story: story.slice(0, STORY_MAX) }) })
       const body = await r.json().catch(() => ({}))
       if (r.ok && body.reading) {
         storeReading(key, body.reading)
@@ -2210,6 +2215,20 @@ function StoryReader({ scenario, onScenario, horizon, onHorizon, onMilestones, v
               </button>
             )}
           </div>
+          {asking && (
+            <div className="ai-consent" role="dialog" aria-label="Send your description to Claude?">
+              <p>
+                <b>Send your description to Claude?</b> To read it, 1000 Realities sends the name and description above to
+                Anthropic, the company that makes the Claude AI. Your email and the rest of your account aren't sent. Leave out
+                names, health details and anything else you'd rather not share.{' '}
+                <a href={site('/privacy')} target="_blank" rel="noreferrer">Privacy Policy</a>
+              </p>
+              <div className="ai-consent-actions">
+                <button className="chip on" onClick={() => { setAiConsent(true); readWithClaude() }}>Allow and read</button>
+                <button className="chip" onClick={() => setAsking(false)}>Not now</button>
+              </div>
+            </div>
+          )}
           {status.note && <small className="note">{status.note}</small>}
           {lay && (
             <div className="found-row layout-fit">
