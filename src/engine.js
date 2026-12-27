@@ -350,7 +350,7 @@ function eventWeights(v, s, t, skip) {
   const off = v.__off ?? []
   const boost = riskBoost(v, t)
   return EVENTS.map((e) => {
-    const w = e.needs?.some((k) => off.includes(k)) || skip?.includes(e.id) ? 0 : Math.max(0, e.w(v, s, t))
+    const w = e.needs?.some((k) => off.includes(k)) || skip?.includes(e.id) || v.__noEvents?.includes(e.id) ? 0 : Math.max(0, e.w(v, s, t))
     return { e, w: boost && HARM.has(e.id) ? w * (1 + 1.6 * boost) : w }
   }).filter((x) => x.w > 0.001)
 }

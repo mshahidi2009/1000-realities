@@ -17,7 +17,7 @@ const PAGES = [
 const when = (t) => new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
 const plural = (n, w, many = `${w}s`) => `${n} ${n === 1 ? w : many}`
 
-export default function Workspace({ phone, env, liveSaved, user, onClose, onOpenEnv, onOpenItem, onUpdateItem, onNewEnv }) {
+export default function Workspace({ phone, env, liveSaved, user, onClose, onOpenEnv, onOpenItem, onUpdateItem, onNewEnv, onSignOut }) {
   const [rows, setRows] = useState(null)
   const [failed, setFailed] = useState(false)
   const [page, setPage] = useState('overview')
@@ -168,7 +168,10 @@ export default function Workspace({ phone, env, liveSaved, user, onClose, onOpen
               {e.name}
             </button>
           ))}
-          <div className="ws-foot muted">{user?.email}</div>
+          <div className="ws-foot muted">
+            {user?.email}
+            {onSignOut && <SignOut onSignOut={onSignOut} />}
+          </div>
         </nav>
       )}
       <main className="ws-main">
@@ -195,6 +198,12 @@ export default function Workspace({ phone, env, liveSaved, user, onClose, onOpen
           ))}
         </nav>
         {body}
+        {phone && onSignOut && (
+          <div className="ws-foot phone muted">
+            Signed in as {user?.email}
+            <SignOut onSignOut={onSignOut} />
+          </div>
+        )}
       </main>
     </div>
   )
@@ -630,5 +639,23 @@ export function Checklist({ steps, onToggle, onDoing }) {
         </li>
       ))}
     </ol>
+  )
+}
+
+// Signing out clears this device. If the map on it isn't safely in the account, say so first.
+function SignOut({ onSignOut }) {
+  const [ask, setAsk] = useState(false)
+  if (ask)
+    return (
+      <div className="ws-signout ask">
+        <p>The map you have open isn't saved to your account. Signing out removes it from this device.</p>
+        <button className="danger" onClick={() => onSignOut(true)}>Sign out anyway</button>
+        <button onClick={() => setAsk(false)}>Stay signed in</button>
+      </div>
+    )
+  return (
+    <div className="ws-signout">
+      <button onClick={async () => { if ((await onSignOut()) === 'unsaved') setAsk(true) }}>Sign out</button>
+    </div>
   )
 }

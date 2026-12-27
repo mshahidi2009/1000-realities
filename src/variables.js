@@ -568,10 +568,13 @@ export function resolveWords(scenario, baseEvents) {
   for (const e of baseEvents) {
     const w = { label: e.label, text: e.text, ...(type.events[e.id] ?? {}) }
     if (custom.events?.[e.id]) w.label = custom.events[e.id]
+    if (custom.eventText?.[e.id]) w.text = custom.eventText[e.id]
     events[e.id] = w
   }
+  // Events that can't happen in this scenario.
+  const offEvents = (scenario?.offEvents ?? []).filter((id) => events[id])
   const vars = groups.flatMap((g) => g.vars)
-  return { type, groups, vars, events, notes: type.notes ?? {}, traps: type.traps ?? {}, metric: type.metric ?? 'Wealth' }
+  return { type, groups, vars, events, offEvents, notes: type.notes ?? {}, traps: type.traps ?? {}, metric: type.metric ?? 'Wealth' }
 }
 
 // Every variable's value, falling back to its default.
@@ -603,5 +606,6 @@ export function toLevers(words, values) {
   }
   for (const [lever, s] of Object.entries(sum)) out[lever] = Math.max(0, Math.min(100, 50 + s))
   out.__off = Object.keys(LEVERS).filter((k) => !driven.has(k))
+  if (words.offEvents?.length) out.__noEvents = words.offEvents
   return out
 }

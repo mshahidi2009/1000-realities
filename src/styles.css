@@ -919,3 +919,9 @@ button.cls-chip { cursor: pointer; min-height: 0; }
 .save-btns { display: flex; flex-wrap: wrap; gap: 8px; width: 100%; }
 .save-bar.error .save-what { color: #ff8a95; }
 .app.phone .save-bar { margin: 16px -14px calc(-20px - env(safe-area-inset-bottom)); bottom: calc(-20px - env(safe-area-inset-bottom)); }
+.ws-signout { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 8px; }
+.ws-signout button { padding: 7px 14px; border-radius: 8px; background: #121828; border: 1px solid #2c3550; color: #dfe4ee; font-weight: 600; font-size: 13px; }
+.ws-signout button:hover { border-color: #3a4566; }
+.ws-signout button.danger { background: #2a1218; border-color: #6b2632; color: #ffb3bb; }
+.ws-signout.ask p { margin: 0; font-size: 12px; line-height: 1.45; color: #c6cddb; }
+.ws-foot.phone { margin-top: 28px; padding: 16px 0 8px; border-top: 1px solid #1d2438; }

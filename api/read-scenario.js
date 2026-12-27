@@ -12,6 +12,7 @@
 
 import Anthropic from '@anthropic-ai/sdk'
 import { jsonSchemaOutputFormat } from '@anthropic-ai/sdk/helpers/json-schema'
+import { EVENTS } from '../src/engine.js'
 
 const MODEL = 'claude-haiku-5-5'
 const STORY_MAX = 1500
@@ -23,7 +24,7 @@ const LAYOUTS = ['mindmap', 'strands', 'fractal', 'terrain', 'galaxy']
 const SCHEMA = {
   type: 'object',
   additionalProperties: false,
-  required: ['type', 'directions', 'milestones', 'pressures', 'horizon_months', 'layout', 'layout_reason'],
+  required: ['type', 'directions', 'milestones', 'pressures', 'events', 'horizon_months', 'layout', 'layout_reason'],
   properties: {
     type: { type: 'string', enum: TYPES, description: 'The kind of decision.' },
     directions: {
@@ -59,6 +60,21 @@ const SCHEMA = {
         },
       },
     },
+    events: {
+      type: 'array',
+      description: 'Every event in the list of events, once each, said the way it would actually happen in this situation.',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['id', 'applies', 'label', 'text'],
+        properties: {
+          id: { type: 'string', enum: EVENTS.map((e) => e.id) },
+          applies: { type: 'boolean', description: 'False if this kind of event could not plausibly happen in this situation.' },
+          label: { type: 'string', description: 'What happens, in this situation, in 3 to 8 words. Plain words, no jargon.' },
+          text: { type: 'string', description: 'One short sentence on what it means for them, up to 14 words.' },
+        },
+      },
+    },
     horizon_months: { type: 'number', description: 'How far ahead they are thinking, in months. 0 if unclear.' },
     layout: { type: 'string', enum: LAYOUTS },
     layout_reason: { type: 'string', description: 'One short sentence to the person, starting lowercase, saying why this layout fits.' },
@@ -72,7 +88,12 @@ Pick the layout that answers the question this situation is really asking:
 - strands: fixed moments come round whichever way they go, and paths converge through them.
 - fractal: small, repeated efforts or habits that may compound.
 - terrain: pressure, stress or a point where things could fall apart.
-- galaxy: mostly unknowns, with no clear options or pressures.`
+- galaxy: mostly unknowns, with no clear options or pressures.
+
+The map grows from a fixed set of events. Each has a role in the simulation, given here generically. For every one, say how that role would actually show up in this person's situation, so the map reads as their story: in a client negotiation, "a fast follower clones your offer" might become "A cheaper agency pitches the client". Keep each event's role (good or bad, sudden or slow) and keep the person as "you". Mark an event as not applying only if nothing like it could happen here; keep at least the steady, compounding, pivot and recalibrate events.
+
+Events:
+${EVENTS.map((e) => `- ${e.id}: ${e.label}. ${e.text}`).join('\n')}`
 
 // Best effort: counts live per warm server instance, so this is a brake, not a wall.
 const counts = new Map()
@@ -108,7 +129,7 @@ export default async function handler(req, res) {
   const story = String(req.body?.story ?? '').trim().slice(0, STORY_MAX)
   if (story.length < 12) return res.status(400).json({ error: 'too_short' })
 
-  const key = story.toLowerCase().replace(/\s+/g, ' ')
+  const key = `v2:${story.toLowerCase().replace(/\s+/g, ' ')}`
   if (cache.has(key)) return res.status(200).json({ reading: cache.get(key), cached: true })
 
   const ip = String(req.headers['x-forwarded-for'] ?? '').split(',')[0].trim() || 'unknown'

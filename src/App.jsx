@@ -2232,6 +2232,7 @@ export default function App({ user, onSignIn }) {
             setShowWorkspace(false)
             startBlankEnv()
           }}
+          onSignOut={leave}
         />
       )}
       {showSaved && (
@@ -2361,7 +2362,21 @@ function StoryReader({ scenario, onScenario, horizon, onHorizon, onMilestones, v
   const typeOk = f.type && SCENARIO_TYPES.some((t) => t.id === f.type) && f.type !== scenario.type ? SCENARIO_TYPES.find((t) => t.id === f.type) : null
   const hz = f.horizon && Math.abs(f.horizon - horizon) > 0.01 ? f.horizon : null
   const lay = f.layout && f.layout.view !== view ? f.layout : null
-  const any = dirs.length || mils.length || advs.length || typeOk || hz || lay
+  // Claude's wording for the events, if it isn't on the map yet.
+  const ev = f.events
+  const evNew = ev && Object.entries(ev).some(([id, w]) => (scenario.custom?.events?.[id] ?? '') !== w.label || (scenario.offEvents ?? []).includes(id) !== w.off)
+  const evOff = ev ? Object.values(ev).filter((w) => w.off).length : 0
+  const any = dirs.length || mils.length || advs.length || typeOk || hz || lay || evNew
+  const useEvents = () =>
+    onScenario((sc) => ({
+      ...sc,
+      custom: {
+        ...(sc.custom ?? {}),
+        events: { ...(sc.custom?.events ?? {}), ...Object.fromEntries(Object.entries(ev).map(([id, w]) => [id, w.label])) },
+        eventText: { ...(sc.custom?.eventText ?? {}), ...Object.fromEntries(Object.entries(ev).filter(([, w]) => w.text).map(([id, w]) => [id, w.text])) },
+      },
+      offEvents: Object.entries(ev).filter(([, w]) => w.off).map(([id]) => id),
+    }))
 
   const addDir = (labels) =>
     onScenario((sc) => ({ ...sc, directions: [...(sc.directions ?? []), ...labels.map((l) => newDirection(l))].slice(0, MAX_DIRECTIONS) }))
@@ -2379,6 +2394,7 @@ function StoryReader({ scenario, onScenario, horizon, onHorizon, onMilestones, v
     if (advs.length) addAdv(advs)
     if (mils.length) addMil(mils, hz ?? horizon)
     if (lay) onView(lay.view)
+    if (evNew) useEvents()
   }
 
   const [asking, setAsking] = useState(false) // showing the permission question
@@ -2477,6 +2493,22 @@ function StoryReader({ scenario, onScenario, horizon, onHorizon, onMilestones, v
             <div className="found-row">
               {typeOk && <button className="chip" onClick={() => onScenario((sc) => ({ ...sc, type: typeOk.id, typePicked: true }))}>Type: {typeOk.name}</button>}
               {hz && <button className="chip" onClick={() => onHorizon(clampHorizon(hz))}>Look {months(hz)} ahead</button>}
+            </div>
+          )}
+          {evNew && (
+            <div className="found-row">
+              <span className="found-kind" title="What can happen along the way, said for this situation">Events</span>
+              <button className="chip" onClick={useEvents} title={Object.values(ev).filter((w) => !w.off).slice(0, 6).map((w) => w.label).join(' · ')}>
+                + Reword {Object.keys(ev).length - evOff} events for this scenario{evOff ? `, switch off ${evOff} that can't happen` : ''}
+              </button>
+            </div>
+          )}
+          {read && !ev && (
+            <div className="found-row">
+              <span className="found-kind">Events</span>
+              <button className="chip" disabled={status.state === 'reading'} onClick={askClaude} title="This reading is from before Claude reworded events. Uses one of today's readings.">
+                {status.state === 'reading' ? 'Reading…' : '✦ Read again to reword the events'}
+              </button>
             </div>
           )}
           {any ? <button className="chip go add-all" onClick={addAll}>Use all of these</button> : null}
