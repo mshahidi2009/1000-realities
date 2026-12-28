@@ -51,7 +51,7 @@ export const listEnvironments = () =>
 
 // Every environment with what's saved inside it, for the workspace.
 export const listWorkspace = () =>
-  supabase.from('environments').select('id, name, updated_at, created_at, saved, type:settings->scenario->>type').order('updated_at', { ascending: false }).then(unwrap)
+  supabase.from('environments').select('id, name, updated_at, created_at, saved, type:settings->scenario->>type, thumb:settings->>thumb, outcomes:settings->scenario->composite->outcomes').order('updated_at', { ascending: false }).then(unwrap)
 
 export const getEnvironment = (id) => supabase.from('environments').select('*').eq('id', id).single().then(unwrap)
 

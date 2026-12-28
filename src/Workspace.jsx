@@ -3,7 +3,7 @@
 // with a way back into the modeling session at every level.
 // Data lives in each environment's row; App.jsx owns the environment on the map.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { ARCHETYPES, NODE_CLASSES } from './engine.js'
+import { ARCHETYPES, NODE_CLASSES, DEFAULT_NAMES } from './engine.js'
 import { listWorkspace, updateEnvironment } from './cloud.js'
 import { progress, shortDate, PLAN_TYPES, plansOf, attention, health, HEALTH, dueState, daysAgo, toCalendar } from './checklist.js'
 import { withKeys } from './saved.js'
@@ -17,11 +17,11 @@ const PAGES = [
 const when = (t) => new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
 const plural = (n, w, many = `${w}s`) => `${n} ${n === 1 ? w : many}`
 
-export default function Workspace({ phone, env, liveSaved, user, onClose, onOpenEnv, onOpenItem, onUpdateItem, onSetSaved, onRenameEnv, onDuplicateEnv, onDeleteEnv, onNewEnv, onSignOut }) {
+export default function Workspace({ phone, env, liveSaved, user, start, onClose, onOpenEnv, onOpenEnvPage, onOpenItem, onUpdateItem, onSetSaved, onRenameEnv, onDuplicateEnv, onDeleteEnv, onNewEnv, onSignOut }) {
   const [rows, setRows] = useState(null)
   const [failed, setFailed] = useState(false)
-  const [page, setPage] = useState('overview')
-  const [planRef, setPlanRef] = useState(null) // { envId, itemId } of the plan open in the workspace
+  const [page, setPage] = useState(start?.page ?? 'overview')
+  const [planRef, setPlanRef] = useState(start?.plan ?? null) // { envId, itemId, type } of the plan open in the workspace
   const load = () =>
     listWorkspace()
       .then((rs) => setRows(rs.map((r) => ({ ...r, saved: withKeys(r.saved) }))))
@@ -58,7 +58,7 @@ export default function Workspace({ phone, env, liveSaved, user, onClose, onOpen
   }
   // The environment on the map is fresher than the account copy, so its items come from the map.
   const envs = useMemo(() => (rows ?? []).map((r) => (r.id === env?.id ? { ...r, saved: liveSaved } : r)), [rows, env?.id, liveSaved])
-  const all = envs.flatMap((e) => (Array.isArray(e.saved) ? e.saved : []).map((it) => ({ it, env: e })))
+  const all = envs.flatMap((e) => (Array.isArray(e.saved) ? e.saved : []).map((it) => ({ it, env: e, live: env?.id })))
   // One entry per plan: an item can hold a Pursuit plan and a Defense plan.
   const plans = all.flatMap((x) => plansOf(x.it).map((pl) => ({ ...x, ...pl }))).sort((a, b) => b.it.updated - a.it.updated)
   const saved = all.filter((x) => !plansOf(x.it).length).sort((a, b) => b.it.updated - a.it.updated)
@@ -185,7 +185,7 @@ export default function Workspace({ phone, env, liveSaved, user, onClose, onOpen
             {saved.length ? <div className="ws-grid">{saved.slice(0, 3).map((x) => <SavedCard key={x.it.id} x={x} onOpen={() => onOpenItem(x.env.id, x.it)} {...savedActions(x)} />)}</div> : <Empty text="Nothing saved yet. Star a reality in its details to keep it here." />}
           </Section>
           <Section title="Environments" count={envs.length} more={envs.length > 3 && (() => go('environments'))}>
-            <div className="ws-grid">{envs.slice(0, 3).map((e) => <EnvCard key={e.id} e={e} current={e.id === env?.id} onOpen={() => (e.id === env?.id ? onClose() : onOpenEnv(e.id))} {...envActions(e)} />)}</div>
+            <div className="ws-grid">{envs.slice(0, 3).map((e) => <EnvCard key={e.id} e={e} current={e.id === env?.id} onOpen={() => onOpenEnvPage(e.id)} {...envActions(e)} />)}</div>
           </Section>
         </>
       )}
@@ -211,7 +211,7 @@ export default function Workspace({ phone, env, liveSaved, user, onClose, onOpen
       {page === 'environments' && (
         <>
           <Head eyebrow="My workspace" title="Environments" text="Your saved scenarios. Each one keeps its decision, inputs, what-ifs and everything saved inside it." action={<button className="primary" onClick={onNewEnv}>+ New environment</button>} />
-          <div className="ws-grid">{envs.map((e) => <EnvCard key={e.id} e={e} current={e.id === env?.id} onOpen={() => (e.id === env?.id ? onClose() : onOpenEnv(e.id))} {...envActions(e)} />)}</div>
+          <div className="ws-grid">{envs.map((e) => <EnvCard key={e.id} e={e} current={e.id === env?.id} onOpen={() => onOpenEnvPage(e.id)} {...envActions(e)} />)}</div>
         </>
       )}
     </>
@@ -234,7 +234,7 @@ export default function Workspace({ phone, env, liveSaved, user, onClose, onOpen
           ))}
           <div className="ws-head">Environments</div>
           {envs.map((e) => (
-            <button key={e.id} className={e.id === env?.id ? 'ws-item env on-map' : 'ws-item env'} onClick={() => (e.id === env?.id ? onClose() : onOpenEnv(e.id))} title={e.id === env?.id ? 'On the map now' : 'Open on the map'}>
+            <button key={e.id} className={e.id === env?.id ? 'ws-item env on-map' : 'ws-item env'} onClick={() => onOpenEnvPage(e.id)} title="Open this environment">
               <i />
               {e.name}
             </button>
@@ -313,14 +313,16 @@ const Section = ({ title, count, more, children }) => (
 )
 const Empty = ({ text }) => <p className="ws-empty muted">{text}</p>
 
-const Ending = ({ ending }) => {
+// An ending, named the way its own environment names it.
+const Ending = ({ ending, name }) => {
   const a = ARCHETYPES[ending]
   return a ? (
     <span className="ws-ending" style={{ '--c': a.color }}>
-      <i /> {a.name}
+      <i /> {name ?? a.name}
     </span>
   ) : null
 }
+const endingName = (x) => x.it.summary?.endingName ?? x.env.outcomes?.[x.it.summary?.ending]?.name ?? (x.env.id === x.live ? undefined : DEFAULT_NAMES[x.it.summary?.ending])
 
 function PlanCard({ x, onOpen, onRename, onDelete }) {
   const [mode, setMode] = useState(null) // 'rename' | 'delete'
@@ -339,7 +341,7 @@ function PlanCard({ x, onOpen, onRename, onDelete }) {
       </div>
       {mode === 'rename' ? <InlineName value={x.it.title} label="Plan name" onDone={(v) => { onRename(v); setMode(null) }} /> : <h3>{x.it.title}</h3>}
       {mode === 'delete' && <ConfirmDelete text="Delete this plan? The reality stays saved." onYes={onDelete} onNo={() => setMode(null)} />}
-      <Ending ending={x.it.summary?.ending} />
+      <Ending ending={x.it.summary?.ending} name={endingName(x)} />
       <div className="ws-progress" aria-label={`${p.done} of ${p.total} steps done`}>
         <i style={{ width: `${p.total ? (p.done / p.total) * 100 : 0}%` }} />
       </div>
@@ -368,7 +370,7 @@ function SavedCard({ x, onOpen, others, onRename, onNote, onMove, onDelete }) {
   return (
     <article className="ws-card">
       <div className="ws-card-top">
-        <Ending ending={s.ending} />
+        <Ending ending={s.ending} name={endingName(x)} />
         <span className="muted small">{x.env.name}</span>
         <CardMenu
           label={`Actions for ${x.it.title}`}
@@ -421,7 +423,10 @@ function EnvCard({ e, current, onOpen, onRename, onDuplicate, onDelete, copying 
         <span className="muted small">{e.type ? e.type.replace(/^\w/, (c) => c.toUpperCase()) : ''}</span>
         <CardMenu label={`Actions for ${e.name}`} items={[['Rename', () => setMode('rename')], [copying ? 'Copying…' : 'Duplicate', onDuplicate], ['Delete', () => setMode('delete'), true]]} />
       </div>
-      {mode === 'rename' ? <InlineName value={e.name} label="Environment name" onDone={(v) => { onRename(v); setMode(null) }} /> : <h3>{e.name}</h3>}
+      <button className="ws-thumb" onClick={onOpen} aria-label={`Open ${e.name}`}>
+        {e.thumb ? <img src={e.thumb} alt="" /> : <span className="muted small">Open it once to see its map here</span>}
+      </button>
+      {mode === 'rename' ? <InlineName value={e.name} label="Environment name" onDone={(v) => { onRename(v); setMode(null) }} /> : <h3 className="ws-open-title" onClick={onOpen}>{e.name}</h3>}
       {mode === 'delete' && (
         <ConfirmDelete
           text={`Delete this environment and the ${plural(items.length, 'thing', 'things')} saved in it?${current ? ' The map stays open, but is no longer saved to your account.' : ''}`}
@@ -432,8 +437,8 @@ function EnvCard({ e, current, onOpen, onRename, onDuplicate, onDelete, copying 
       <p className="small muted">
         {plural(nPlans, 'plan')} · {plural(items.filter((x) => !plansOf(x).length).length, 'saved reality', 'saved realities')} · updated {when(e.updated_at)}
       </p>
-      <button className={current ? 'primary' : ''} onClick={onOpen}>
-        {current ? 'Back to the map' : 'Open on the map'}
+      <button className="primary" onClick={onOpen}>
+        Open
       </button>
     </article>
   )
@@ -471,7 +476,7 @@ function CardMenu({ label, items }) {
 }
 
 // Rename in place: Enter or leaving the box keeps it, Escape puts it back.
-function InlineName({ value, label, onDone }) {
+export function InlineName({ value, label, onDone }) {
   const [v, setV] = useState(value)
   const keep = useRef(true)
   return (
@@ -493,7 +498,7 @@ function InlineName({ value, label, onDone }) {
   )
 }
 
-function ConfirmDelete({ text, onYes, onNo }) {
+export function ConfirmDelete({ text, onYes, onNo }) {
   return (
     <div className="ws-confirm" role="alertdialog" aria-label={text}>
       <p>{text}</p>
@@ -568,7 +573,7 @@ function PlanPage({ x, phone, onToggle, onPlan, onMap, onDelete, onRename }) {
           <AutoText className="ws-rename" value={x.it.title} label="Plan name" onChange={onRename} />
           <p className="muted">
             {x.type === 'defend' ? 'Keeping this from happening: ' : 'Making this happen: '}
-            <Ending ending={x.it.summary?.ending} /> · made {shortDate(plan.made)} · {p.done} of {p.total} done
+            <Ending ending={x.it.summary?.ending} name={endingName(x)} /> · made {shortDate(plan.made)} · {p.done} of {p.total} done
             {h && (
               <>
                 {' · '}

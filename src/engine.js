@@ -88,7 +88,7 @@ export const ARCHETYPE_ORDER = ['breakout', 'steady', 'freedom', 'pivot', 'stall
 
 // Each decision type names the six endings in its own words. The names live on
 // ARCHETYPES so every view picks them up; this swaps them in (and back out).
-const DEFAULT_NAMES = Object.fromEntries(Object.entries(ARCHETYPES).map(([k, a]) => [k, a.name]))
+export const DEFAULT_NAMES = Object.fromEntries(Object.entries(ARCHETYPES).map(([k, a]) => [k, a.name]))
 const DEFAULT_REFLECTIONS = Object.fromEntries(Object.entries(ARCHETYPES).map(([k, a]) => [k, a.reflection]))
 export function setOutcomeNames(names = {}, reflections = {}) {
   for (const k of Object.keys(ARCHETYPES)) {

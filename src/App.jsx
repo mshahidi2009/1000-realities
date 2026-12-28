@@ -36,6 +36,7 @@ import {
   lensShape,
 } from './engine.js'
 import AccountPanel from './AccountPanel.jsx'
+import { EnvHeader, EnvSide, EnvTabs } from './EnvPage.jsx'
 import { signOutAndClear } from './auth.js'
 import { accountsAvailable, createEnvironment, deleteEnvironment, getEnvironment, listEnvironments, updateEnvironment, cleanName } from './cloud.js'
 import { readStory, cleanReading, storyKey, STORY_MAX } from './reader.js'
@@ -434,7 +435,7 @@ export default function App({ user, onSignIn }) {
     if (!anyway) {
       if (!env || newScenario) return 'unsaved'
       try {
-        await updateEnvironment(env.id, { name: env.name, settings: snapshot, saved: savedItems })
+        await updateEnvironment(env.id, { name: env.name, settings: withThumb(snapshot), saved: savedItems })
       } catch {
         return 'unsaved'
       }
@@ -449,6 +450,32 @@ export default function App({ user, onSignIn }) {
   }, [env])
   const snapshot = useMemo(() => ({ vars, forks, seed, zMode, horizon, view, question, scenario }), [vars, forks, seed, zMode, horizon, view, question, scenario])
   const skipSave = useRef(false)
+  const thumbRef = useRef(null)
+  const captureThumb = () => {
+    try {
+      const fg = fgRef.current
+      const r = fg?.renderer?.()
+      if (!r) return thumbRef.current
+      r.render(fg.scene(), fg.camera())
+      const src = r.domElement
+      const c = document.createElement('canvas')
+      c.width = 360
+      c.height = 200
+      const ctx = c.getContext('2d')
+      ctx.fillStyle = '#070a12'
+      ctx.fillRect(0, 0, c.width, c.height)
+      // The middle of the map, where the model is, a little brighter so it reads small.
+      const sw = src.width * 0.72
+      const sh = Math.min(src.height * 0.8, (sw * c.height) / c.width)
+      const sw2 = (sh * c.width) / c.height
+      ctx.filter = 'brightness(1.6) saturate(1.25)'
+      ctx.drawImage(src, (src.width - sw2) / 2, (src.height - sh) / 2 + src.height * 0.04, sw2, sh, 0, 0, c.width, c.height)
+      ctx.filter = 'none'
+      thumbRef.current = c.toDataURL('image/jpeg', 0.72)
+    } catch { /* keep the last picture */ }
+    return thumbRef.current
+  }
+  const withThumb = (settings) => ({ ...settings, thumb: captureThumb() })
   // Put an environment from the account on the map.
   const applyEnv = (row) => {
     const s = row.settings ?? {}
@@ -470,6 +497,7 @@ export default function App({ user, onSignIn }) {
     setSelectedId('r')
     setEnv({ id: row.id, name: row.name, userId: row.user_id, baseName: s.scenario?.name ?? '' })
     setSync('saved')
+    thumbRef.current = s.thumb ?? null
   }
   const openEnv = (id) =>
     getEnvironment(id)
@@ -479,7 +507,7 @@ export default function App({ user, onSignIn }) {
       })
       .catch(() => setAccountNotice("Couldn't open that environment. Try again."))
   const saveNewEnv = (name, saved = savedItems) =>
-    createEnvironment({ name: cleanName(name || scenario.name || 'My environment'), settings: snapshot, saved })
+    createEnvironment({ name: cleanName(name || scenario.name || 'My environment'), settings: withThumb(snapshot), saved })
       .then((row) => {
         setEnv({ id: row.id, name: row.name, userId: user?.id, baseName: scenario.name ?? '' })
         setSync('saved')
@@ -493,7 +521,7 @@ export default function App({ user, onSignIn }) {
     return updateEnvironment(id, { name: n })
   }
   const duplicateEnv = async (id) => {
-    const src = id === env?.id ? { name: env.name, settings: snapshot, saved: savedItems } : await getEnvironment(id)
+    const src = id === env?.id ? { name: env.name, settings: withThumb(snapshot), saved: savedItems } : await getEnvironment(id)
     return createEnvironment({ name: `Copy of ${src.name}`.slice(0, 120), settings: src.settings, saved: src.saved ?? [] })
   }
   const removeEnv = (id) => {
@@ -545,7 +573,7 @@ export default function App({ user, onSignIn }) {
     // The environment's name follows its scenario, unless it was given a name of its own.
     const follows = !e.baseName?.trim() || GENERIC_ENV.includes(e.name) || e.name === cleanName(e.baseName)
     const name = follows && scName ? cleanName(scName) : e.name
-    return updateEnvironment(e.id, { name, settings: snapshot, saved: savedItems })
+    return updateEnvironment(e.id, { name, settings: withThumb(snapshot), saved: savedItems })
       .then(() => {
         setSync('saved')
         setEnv((x) => (x?.id === e.id ? { ...x, name, baseName: scenario.name ?? '' } : x))
@@ -601,6 +629,7 @@ export default function App({ user, onSignIn }) {
     const n = goal.kind === 'reality' ? fullTree.nodes[goal.id] : null
     return {
       ending: g.ending,
+      endingName: ARCHETYPES[g.ending]?.name,
       count: g.targets.length,
       share: n ? n.pathP : g.targets.reduce((a, x) => a + x.p, 0),
       score: n ? n.score : null,
@@ -641,6 +670,33 @@ export default function App({ user, onSignIn }) {
 
   // ---------- the account workspace ----------
   const [showWorkspace, setShowWorkspace] = useState(false)
+  const [wsStart, setWsStart] = useState(null) // where the workspace opens: { page, plan }
+  const openWorkspace = (start = null) => {
+    setWsStart(start)
+    setShowWorkspace(true)
+  }
+  // An environment's own page: its living model, with what's kept in it on the right.
+  const [envView, setEnvView] = useState(false)
+  const [envTab, setEnvTab] = useState('saved')
+  const [picked, setPicked] = useState(null) // the saved reality or plan lit up on the map
+  const openEnvPage = (id) => {
+    setShowWorkspace(false)
+    if (id !== env?.id) openEnv(id)
+    setEnvView(true)
+    setEnvTab('saved')
+    setPicked(null)
+    setShowVars(false)
+    if (!phone) setShowDetails(true)
+  }
+  const pickItem = (it, type) => {
+    const key = type ? `${it.id}:${type}` : it.id
+    if (picked === key) return setPicked(null)
+    setPicked(key)
+    openOnMap(it)
+  }
+  useEffect(() => {
+    if (!env) setEnvView(false)
+  }, [env])
   const afterOpen = useRef(null) // something to show once another environment is on the map
 
   // Put the map back to the settings something was saved with. Keeps the settings you had, to go back to.
@@ -1242,6 +1298,7 @@ export default function App({ user, onSignIn }) {
   // On a phone, tapping something on the map slides its details up.
   const onNodeClick = (g) => {
     pickNode(g)
+    if (envView && g.kind === 'reality') setEnvTab('reality')
     // A storyline or cliff narrows the map itself, so leave the map in view.
     // So does a strand in Strands view: it lights up on the map itself.
     if (phone && !['driver', 'axis', 'story', 'cliff'].includes(g.kind) && !(view === 'strands' && g.kind === 'bundle')) openDetails()
@@ -1697,7 +1754,7 @@ export default function App({ user, onSignIn }) {
   ) : null
 
   return (
-    <div className={phone ? 'app phone' : 'app'} style={phone ? undefined : { gridTemplateColumns: `${lw * ui}px 1fr ${rw * ui}px` }}>
+    <div className={`${phone ? 'app phone' : 'app'}${envView ? ' env-view' : ''}`} style={phone ? undefined : { gridTemplateColumns: `${lw * ui}px 1fr ${rw * ui}px` }}>
       {showVars ? (
         <VariablesPanel
           guest={user === null}
@@ -1783,8 +1840,31 @@ export default function App({ user, onSignIn }) {
           }}
         />
 
+        {envView && env && (
+          <EnvHeader
+            env={env}
+            scenario={scenario}
+            horizon={horizon}
+            phone={phone}
+            inputsOpen={showVars}
+            lenses={scenario.composite?.groups ? <ReadAs scenario={scenario} onScenario={setScenario} compact /> : <div className="read-as compact"><small className="sc-sub">Kind of decision</small><span className="small">{words.type.name}</span></div>}
+            onRename={(name) => renameEnv(env.id, name)}
+            onHorizon={(h) => {
+              setHorizon(h)
+              setSprout({ root: 'r', depth: 0 })
+              fitOnStop.current = true
+            }}
+            onScenario={setScenario}
+            onInputs={() => (showVars ? setShowVars(false) : openVars())}
+            onWorkspace={(page) => {
+              setEnvView(false)
+              openWorkspace({ page })
+            }}
+            onMap={() => setEnvView(false)}
+          />
+        )}
         <header className="topbar">
-          {!showVars && !phone && (
+          {!showVars && !phone && !envView && (
             <button className="chip" onClick={openVars}>
               ☰ Variables
             </button>
@@ -1794,13 +1874,13 @@ export default function App({ user, onSignIn }) {
               ← Back
             </button>
           )}
-          {!phone && (
+          {!phone && !envView && (
             <button className={showSaved ? 'chip star on' : 'chip star'} onClick={() => { setShowAccount(false); setShowSaved((o) => !o) }} aria-expanded={showSaved} title="Realities and sets you saved, and your plans">
               ★ Saved{savedItems.length ? ` · ${savedItems.length}` : ''}
             </button>
           )}
-          {!phone && user && (
-            <button className="chip workspace-chip" onClick={() => { setShowSaved(false); setShowAccount(false); setShowWorkspace(true) }} title="Your plans, saved realities and environments">
+          {!phone && user && !envView && (
+            <button className="chip workspace-chip" onClick={() => { setShowSaved(false); setShowAccount(false); openWorkspace() }} title="Your plans, saved realities and environments">
               ▦ Workspace
             </button>
           )}
@@ -2137,7 +2217,23 @@ export default function App({ user, onSignIn }) {
         )}
       </main>
 
-      {showDetails && view === 'web' ? (
+      {showDetails && envView && envTab !== 'reality' ? (
+        <EnvSide
+          tab={envTab}
+          onTab={setEnvTab}
+          items={savedItems}
+          picked={picked}
+          onPick={pickItem}
+          onUpdate={updateItem}
+          onRemove={removeItem}
+          onRestore={(it, i) => setSavedItems((list) => [...list.slice(0, i), it, ...list.slice(i)])}
+          onOpenPlan={(x) => {
+            setEnvView(false)
+            openWorkspace({ page: 'plans', plan: { envId: env.id, itemId: x.it.id, type: x.type } })
+          }}
+          onHide={() => setShowDetails(false)}
+        />
+      ) : showDetails && view === 'web' ? (
         <FactorPanel web={web} id={webFocus} onSelect={setWebFocus} onHide={() => setShowDetails(false)} />
       ) : showDetails ? (
       <RealityPanel
@@ -2169,6 +2265,7 @@ export default function App({ user, onSignIn }) {
         onPin={(plan) => pinPlan({ kind: 'reality', id: selected }, plan)}
         onUpdateItem={updateItem}
         onWorkspace={user ? () => setShowWorkspace(true) : null}
+        top={envView ? <EnvTabs tab="reality" onTab={setEnvTab} counts={{ saved: savedItems.filter((x) => !plansOf(x).length).length, plans: savedItems.reduce((a, x) => a + plansOf(x).length, 0) }} /> : null}
       />
       ) : (
         <div />
@@ -2217,7 +2314,7 @@ export default function App({ user, onSignIn }) {
             ['map', '◎', 'Map', () => { setShowVars(false); setShowDetails(false); setMoreOpen(false); setShowSaved(false) }],
             ['inputs', '☰', 'Inputs', () => { setMoreOpen(false); setShowSaved(false); if (showVars) setShowVars(false); else openVars() }],
             ['reality', '◆', 'Reality', () => { setMoreOpen(false); setShowSaved(false); if (showDetails) setShowDetails(false); else openDetails() }],
-            ...(user ? [['workspace', '▦', 'Workspace', () => { setMoreOpen(false); setShowSaved(false); setShowWorkspace(true) }]] : []),
+            ...(user ? [['workspace', '▦', 'Workspace', () => { setMoreOpen(false); setShowSaved(false); openWorkspace() }]] : []),
             ['more', '⋯', 'More', () => { setShowVars(false); setShowDetails(false); setShowSaved(false); setMoreOpen((o) => !o) }],
           ].map(([id, icon, label, act]) => {
             const go = () => {
@@ -2240,6 +2337,8 @@ export default function App({ user, onSignIn }) {
           env={env}
           liveSaved={savedItems}
           user={user}
+          start={wsStart}
+          onOpenEnvPage={openEnvPage}
           onClose={() => setShowWorkspace(false)}
           onOpenEnv={(id) => {
             setShowWorkspace(false)
@@ -2585,7 +2684,7 @@ function StoryReader({ scenario, onScenario, horizon, onHorizon, onMilestones, v
 
 // The scenario families a scenario is read through. Remove one, add another, or go back
 // to a basic type. Changing them asks the server to compose the blend again.
-function ReadAs({ scenario, onScenario }) {
+function ReadAs({ scenario, onScenario, compact }) {
   const c = scenario.composite
   const [all, setAll] = useState(null)
   const [busy, setBusy] = useState(false)
@@ -2611,7 +2710,7 @@ function ReadAs({ scenario, onScenario }) {
   }
   const domains = [...new Set((all ?? []).map((f) => f.domain))]
   return (
-    <div className="read-as">
+    <div className={compact ? 'read-as compact' : 'read-as'}>
       <small className="sc-sub">Read as</small>
       <div className="read-as-chips" role="group" aria-label="The kinds of situation this scenario is read as">
         {c.families.map((f) => (
@@ -2638,10 +2737,10 @@ function ReadAs({ scenario, onScenario }) {
           </select>
         )}
       </div>
-      <small className="note">
+      {!compact && <small className="note">
         Each lens brings what usually matters, the variables that drive it, its own endings and its risk patterns, blended for this scenario.{' '}
         <button className="link small" onClick={() => onScenario((sc) => ({ ...sc, composite: null, weights: null }))}>Use a basic type instead</button>
-      </small>
+      </small>}
     </div>
   )
 }
@@ -3416,7 +3515,7 @@ function Splitter({ side, at, width, scale = 1, limits, onResize, onReset }) {
   )
 }
 
-function RealityPanel({ composite, sameTraits, metric, tree, seed, nodeId, focusId, onSelect, onDrill, onUp, onFork, onEditFork, onRemoveFork, onHide, phone, savedGoal, onSave, onPlan, planItem, onPin, onUpdateItem, onWorkspace }) {
+function RealityPanel({ top, composite, sameTraits, metric, tree, seed, nodeId, focusId, onSelect, onDrill, onUp, onFork, onEditFork, onRemoveFork, onHide, phone, savedGoal, onSave, onPlan, planItem, onPin, onUpdateItem, onWorkspace }) {
   const n = tree.nodes[nodeId]
   const a = ARCHETYPES[n.archetype]
   const story = pathTo(tree, nodeId).slice(1).map((id) => tree.nodes[id])
@@ -3471,6 +3570,7 @@ function RealityPanel({ composite, sameTraits, metric, tree, seed, nodeId, focus
 
   return (
     <aside className="panel right reality">
+      {top}
       <div className="panel-head">
         <div className="arch" style={{ '--c': a.color }}>
           <i />
