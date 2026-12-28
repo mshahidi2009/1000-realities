@@ -76,9 +76,13 @@ npm run dev     # http://localhost:5180
 
 ## Accounts
 
-The map opens without an account, and the work stays in that browser. Saving something opens the
-sign-up screen; after signing up, the map on screen goes into the new account. Signing out clears
-the device.
+Nobody needs an account to use the map; the work stays on their device. After signing up, the map on
+screen goes into the new account. Signing out clears the device. The website and the iPhone app
+differ a little (`isNative` in `src/native.js`):
+
+- Website: opens on the map. Every save offers sign-up. The workspace needs an account.
+- iPhone app: opens on a home page with one button into the map. Sign-up is offered once a visit.
+  The workspace works without an account.
 
 People sign up or log in with a one-time code or link sent to their email (Supabase Auth; no
 passwords). Signing up requires ticking the User Agreement and the Privacy Policy, which are also

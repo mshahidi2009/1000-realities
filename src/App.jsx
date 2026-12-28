@@ -41,7 +41,7 @@ import { signOutAndClear } from './auth.js'
 import { accountsAvailable, createEnvironment, deleteEnvironment, getEnvironment, listEnvironments, updateEnvironment, cleanName } from './cloud.js'
 import { readStory, cleanReading, storyKey, STORY_MAX } from './reader.js'
 import { hasAiConsent, setAiConsent } from './consent.js'
-import { site } from './native.js'
+import { HERE, isNative, site } from './native.js'
 import {
   DIRECTION_TRAITS,
   DIR_COLORS,
@@ -429,7 +429,13 @@ export default function App({ user, onSignIn }) {
   const [showAccount, setShowAccount] = useState(false)
   const [accountNotice, setAccountNotice] = useState('')
   // Saving is what an account is for. The item is kept in this browser either way, so backing out loses nothing.
-  const askToSave = () => user === null && accountsAvailable && onSignIn('save')
+  // In the iPhone app, offered once a visit, so it never gets in the way; the save bar and the account button are always there.
+  const asked = useRef(false)
+  const askToSave = () => {
+    if (user !== null || !accountsAvailable || (isNative && asked.current)) return
+    asked.current = true
+    onSignIn('save')
+  }
   // Signing out clears this device, so make sure the account has everything first.
   const leave = async (anyway) => {
     if (!anyway) {
@@ -517,6 +523,10 @@ export default function App({ user, onSignIn }) {
   // Editing environments from the workspace. The one on the map is changed here too.
   const renameEnv = (id, name) => {
     const n = cleanName(name)
+    if (!user) {
+      setScenario((sc) => ({ ...sc, name: n }))
+      return Promise.resolve()
+    }
     if (id === env?.id) setEnv((e) => ({ ...e, name: n }))
     return updateEnvironment(id, { name: n })
   }
@@ -697,6 +707,7 @@ export default function App({ user, onSignIn }) {
   useEffect(() => {
     if (!env) setEnvView(false)
   }, [env])
+  const hasWorkspace = Boolean(user) || isNative // the iPhone app has it without an account too
   const afterOpen = useRef(null) // something to show once another environment is on the map
 
   // Put the map back to the settings something was saved with. Keeps the settings you had, to go back to.
@@ -743,7 +754,7 @@ export default function App({ user, onSignIn }) {
   }
   const openFromWorkspace = (envId, it) => {
     setShowWorkspace(false)
-    if (envId === env?.id) return openOnMap(it)
+    if (!user || envId === env?.id) return openOnMap(it)
     afterOpen.current = { envId, it }
     openEnv(envId)
   }
@@ -1879,7 +1890,7 @@ export default function App({ user, onSignIn }) {
               ★ Saved{savedItems.length ? ` · ${savedItems.length}` : ''}
             </button>
           )}
-          {!phone && user && !envView && (
+          {!phone && hasWorkspace && !envView && (
             <button className="chip workspace-chip" onClick={() => { setShowSaved(false); setShowAccount(false); openWorkspace() }} title="Your plans, saved realities and environments">
               ▦ Workspace
             </button>
@@ -2264,7 +2275,7 @@ export default function App({ user, onSignIn }) {
         })()}
         onPin={(plan) => pinPlan({ kind: 'reality', id: selected }, plan)}
         onUpdateItem={updateItem}
-        onWorkspace={user ? () => setShowWorkspace(true) : null}
+        onWorkspace={hasWorkspace ? () => setShowWorkspace(true) : null}
         top={envView ? <EnvTabs tab="reality" onTab={setEnvTab} counts={{ saved: savedItems.filter((x) => !plansOf(x).length).length, plans: savedItems.reduce((a, x) => a + plansOf(x).length, 0) }} /> : null}
       />
       ) : (
@@ -2314,7 +2325,7 @@ export default function App({ user, onSignIn }) {
             ['map', '◎', 'Map', () => { setShowVars(false); setShowDetails(false); setMoreOpen(false); setShowSaved(false) }],
             ['inputs', '☰', 'Inputs', () => { setMoreOpen(false); setShowSaved(false); if (showVars) setShowVars(false); else openVars() }],
             ['reality', '◆', 'Reality', () => { setMoreOpen(false); setShowSaved(false); if (showDetails) setShowDetails(false); else openDetails() }],
-            ...(user ? [['workspace', '▦', 'Workspace', () => { setMoreOpen(false); setShowSaved(false); openWorkspace() }]] : []),
+            ...(hasWorkspace ? [['workspace', '▦', 'Workspace', () => { setMoreOpen(false); setShowSaved(false); openWorkspace() }]] : []),
             ['more', '⋯', 'More', () => { setShowVars(false); setShowDetails(false); setShowSaved(false); setMoreOpen((o) => !o) }],
           ].map(([id, icon, label, act]) => {
             const go = () => {
@@ -2334,7 +2345,8 @@ export default function App({ user, onSignIn }) {
       {showWorkspace && (
         <Workspace
           phone={phone}
-          env={env}
+          // Without an account, the one environment is the map in this browser.
+          env={user ? env : { id: 'local', name: scName || 'My map', type: scenario.type }}
           liveSaved={savedItems}
           user={user}
           start={wsStart}
@@ -2355,6 +2367,7 @@ export default function App({ user, onSignIn }) {
             startBlankEnv()
           }}
           onSignOut={leave}
+          onSignIn={accountsAvailable ? () => { setShowWorkspace(false); onSignIn('save') } : null}
         />
       )}
       {showSaved && (
@@ -3416,11 +3429,11 @@ function SaveBar({ save, scenario }) {
     setFlash(true)
   }
   const { state, envName } = save
-  if (state === 'local') return <div className="save-bar"><span className="save-what">✓ Saved in this browser</span></div>
+  if (state === 'local') return <div className="save-bar"><span className="save-what">✓ Saved {HERE}</span></div>
   if (state === 'signed-out')
     return (
       <div className="save-bar">
-        <span className="save-what">Saved in this browser only</span>
+        <span className="save-what">Saved {HERE} only</span>
         <button className="primary" onClick={save.onSignIn}>Sign up to save</button>
       </div>
     )

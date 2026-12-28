@@ -1,4 +1,4 @@
-// The account workspace: the zoomed-out view of everything kept in the account.
+// The workspace: the zoomed-out view of everything kept in the account, or, without one, in this browser.
 // Plans you pinned, realities you saved and your environments (saved scenarios),
 // with a way back into the modeling session at every level.
 // Data lives in each environment's row; App.jsx owns the environment on the map.
@@ -6,6 +6,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ARCHETYPES, NODE_CLASSES, DEFAULT_NAMES } from './engine.js'
 import { listWorkspace, updateEnvironment } from './cloud.js'
 import { progress, shortDate, PLAN_TYPES, plansOf, attention, health, HEALTH, dueState, daysAgo, toCalendar } from './checklist.js'
+import { HERE } from './native.js'
 import { withKeys } from './saved.js'
 
 const PAGES = [
@@ -17,7 +18,10 @@ const PAGES = [
 const when = (t) => new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
 const plural = (n, w, many = `${w}s`) => `${n} ${n === 1 ? w : many}`
 
-export default function Workspace({ phone, env, liveSaved, user, start, onClose, onOpenEnv, onOpenEnvPage, onOpenItem, onUpdateItem, onSetSaved, onRenameEnv, onDuplicateEnv, onDeleteEnv, onNewEnv, onSignOut }) {
+export default function Workspace({ phone, env, liveSaved, user, start, onClose, onOpenEnv, onOpenEnvPage, onOpenItem, onUpdateItem, onSetSaved, onRenameEnv, onDuplicateEnv, onDeleteEnv, onNewEnv, onSignOut, onSignIn }) {
+  const local = !user
+  // An environment opens on its own page; without an account, the one environment is the map.
+  const openEnvCard = (e) => (local ? onClose() : onOpenEnvPage(e.id))
   const [rows, setRows] = useState(null)
   const [failed, setFailed] = useState(false)
   const [page, setPage] = useState(start?.page ?? 'overview')
@@ -27,7 +31,7 @@ export default function Workspace({ phone, env, liveSaved, user, start, onClose,
       .then((rs) => setRows(rs.map((r) => ({ ...r, saved: withKeys(r.saved) }))))
       .catch(() => setFailed(true))
   useEffect(() => {
-    load()
+    if (!local) load()
   }, [])
   // The last thing deleted, which can be put back for a few seconds. Environments are only
   // deleted from the account once that time is up (or the workspace closes).
@@ -57,7 +61,10 @@ export default function Workspace({ phone, env, liveSaved, user, start, onClose,
     setUndo(null)
   }
   // The environment on the map is fresher than the account copy, so its items come from the map.
-  const envs = useMemo(() => (rows ?? []).map((r) => (r.id === env?.id ? { ...r, saved: liveSaved } : r)), [rows, env?.id, liveSaved])
+  const envs = useMemo(
+    () => (local ? [{ ...env, saved: liveSaved, updated_at: Date.now() }] : (rows ?? []).map((r) => (r.id === env?.id ? { ...r, saved: liveSaved } : r))),
+    [local, rows, env?.id, env?.name, liveSaved]
+  )
   const all = envs.flatMap((e) => (Array.isArray(e.saved) ? e.saved : []).map((it) => ({ it, env: e, live: env?.id })))
   // One entry per plan: an item can hold a Pursuit plan and a Defense plan.
   const plans = all.flatMap((x) => plansOf(x.it).map((pl) => ({ ...x, ...pl }))).sort((a, b) => b.it.updated - a.it.updated)
@@ -97,7 +104,7 @@ export default function Workspace({ phone, env, liveSaved, user, start, onClose,
   }
   const renameEnv = (e, name) => {
     if (!name.trim() || name.trim() === e.name) return
-    setRows((rs) => rs.map((r) => (r.id === e.id ? { ...r, name: name.trim().slice(0, 120) } : r)))
+    setRows((rs) => rs && rs.map((r) => (r.id === e.id ? { ...r, name: name.trim().slice(0, 120) } : r)))
     onRenameEnv(e.id, name).catch(() => setFailed(true))
   }
   const [busy, setBusy] = useState(null) // the environment being copied
@@ -118,7 +125,8 @@ export default function Workspace({ phone, env, liveSaved, user, start, onClose,
       commit: () => onDeleteEnv(e.id).catch(() => setFailed(true)),
     })
   }
-  const envActions = (e) => ({ onRename: (n) => renameEnv(e, n), onDuplicate: () => duplicateEnv(e), onDelete: () => deleteEnv(e), copying: busy === e.id })
+  // Without an account there is one environment, the map itself: it can be renamed, not copied or deleted.
+  const envActions = (e) => local ? { onRename: (n) => renameEnv(e, n) } : ({ onRename: (n) => renameEnv(e, n), onDuplicate: () => duplicateEnv(e), onDelete: () => deleteEnv(e), copying: busy === e.id })
   const savedActions = (x) => ({ others: envs.filter((e) => e.id !== x.env.id), onRename: (title) => title.trim() && update(x.env.id, x.it.id, { title: title.trim() }), onNote: (note) => update(x.env.id, x.it.id, { note }), onMove: (id) => moveItem(x, id), onDelete: () => removeItem(x) })
   const planActions = (x) => ({ onRename: (title) => title.trim() && update(x.env.id, x.it.id, { title: title.trim() }), onDelete: () => removePlan(x) })
   const setPlan = (x, fn) => update(x.env.id, x.it.id, { [x.field]: fn(x.plan) })
@@ -135,7 +143,7 @@ export default function Workspace({ phone, env, liveSaved, user, start, onClose,
 
   const body = failed ? (
     <p className="ws-note">Couldn't load your workspace. Check your connection and try again.</p>
-  ) : !rows ? (
+  ) : !rows && !local ? (
     <p className="ws-note">Loading your workspace…</p>
   ) : open ? (
     <PlanPage
@@ -151,7 +159,7 @@ export default function Workspace({ phone, env, liveSaved, user, start, onClose,
     <>
       {page === 'overview' && (
         <>
-          <Head eyebrow="My workspace" title="Overview" text="Everything you keep in your account. Act on a plan, revisit a reality you saved, or go back to modeling." />
+          <Head eyebrow="My workspace" title="Overview" text={`Everything you keep ${local ? HERE : 'in your account'}. Act on a plan, revisit a reality you saved, or go back to modeling.`} />
           <section className="ws-card ws-session">
             <div>
               <span className="ws-eyebrow">Modeling session</span>
@@ -185,7 +193,7 @@ export default function Workspace({ phone, env, liveSaved, user, start, onClose,
             {saved.length ? <div className="ws-grid">{saved.slice(0, 3).map((x) => <SavedCard key={x.it.id} x={x} onOpen={() => onOpenItem(x.env.id, x.it)} {...savedActions(x)} />)}</div> : <Empty text="Nothing saved yet. Star a reality in its details to keep it here." />}
           </Section>
           <Section title="Environments" count={envs.length} more={envs.length > 3 && (() => go('environments'))}>
-            <div className="ws-grid">{envs.slice(0, 3).map((e) => <EnvCard key={e.id} e={e} current={e.id === env?.id} onOpen={() => onOpenEnvPage(e.id)} {...envActions(e)} />)}</div>
+            <div className="ws-grid">{envs.slice(0, 3).map((e) => <EnvCard key={e.id} e={e} current={e.id === env?.id} onOpen={() => openEnvCard(e)} {...envActions(e)} />)}</div>
           </Section>
         </>
       )}
@@ -210,8 +218,8 @@ export default function Workspace({ phone, env, liveSaved, user, start, onClose,
       )}
       {page === 'environments' && (
         <>
-          <Head eyebrow="My workspace" title="Environments" text="Your saved scenarios. Each one keeps its decision, inputs, what-ifs and everything saved inside it." action={<button className="primary" onClick={onNewEnv}>+ New environment</button>} />
-          <div className="ws-grid">{envs.map((e) => <EnvCard key={e.id} e={e} current={e.id === env?.id} onOpen={() => onOpenEnvPage(e.id)} {...envActions(e)} />)}</div>
+          <Head eyebrow="My workspace" title="Environments" text="Your saved scenarios. Each one keeps its decision, inputs, what-ifs and everything saved inside it." action={!local ? <button className="primary" onClick={onNewEnv}>+ New environment</button> : onSignIn && <button className="primary" onClick={onSignIn}>Sign up to keep more than one</button>} />
+          <div className="ws-grid">{envs.map((e) => <EnvCard key={e.id} e={e} current={e.id === env?.id} onOpen={() => openEnvCard(e)} {...envActions(e)} />)}</div>
         </>
       )}
     </>
@@ -234,14 +242,14 @@ export default function Workspace({ phone, env, liveSaved, user, start, onClose,
           ))}
           <div className="ws-head">Environments</div>
           {envs.map((e) => (
-            <button key={e.id} className={e.id === env?.id ? 'ws-item env on-map' : 'ws-item env'} onClick={() => onOpenEnvPage(e.id)} title="Open this environment">
+            <button key={e.id} className={e.id === env?.id ? 'ws-item env on-map' : 'ws-item env'} onClick={() => openEnvCard(e)} title="Open this environment">
               <i />
               {e.name}
             </button>
           ))}
           <div className="ws-foot muted">
-            {user?.email}
-            {onSignOut && <SignOut onSignOut={onSignOut} />}
+            {local ? <LocalNote onSignIn={onSignIn} /> : user.email}
+            {!local && onSignOut && <SignOut onSignOut={onSignOut} />}
           </div>
         </nav>
       )}
@@ -275,7 +283,12 @@ export default function Workspace({ phone, env, liveSaved, user, start, onClose,
             <button onClick={doUndo}>Undo</button>
           </div>
         )}
-        {phone && onSignOut && (
+        {phone && local && (
+          <div className="ws-foot phone muted">
+            <LocalNote onSignIn={onSignIn} />
+          </div>
+        )}
+        {phone && !local && onSignOut && (
           <div className="ws-foot phone muted">
             Signed in as {user?.email}
             <SignOut onSignOut={onSignOut} />
@@ -421,7 +434,7 @@ function EnvCard({ e, current, onOpen, onRename, onDuplicate, onDelete, copying 
       <div className="ws-card-top">
         {current ? <span className="ws-tag live">On the map</span> : <span className="ws-tag">Environment</span>}
         <span className="muted small">{e.type ? e.type.replace(/^\w/, (c) => c.toUpperCase()) : ''}</span>
-        <CardMenu label={`Actions for ${e.name}`} items={[['Rename', () => setMode('rename')], [copying ? 'Copying…' : 'Duplicate', onDuplicate], ['Delete', () => setMode('delete'), true]]} />
+        <CardMenu label={`Actions for ${e.name}`} items={[['Rename', () => setMode('rename')], ...(onDuplicate ? [[copying ? 'Copying…' : 'Duplicate', onDuplicate], ['Delete', () => setMode('delete'), true]] : [])]} />
       </div>
       <button className="ws-thumb" onClick={onOpen} aria-label={`Open ${e.name}`}>
         {e.thumb ? <img src={e.thumb} alt="" /> : <span className="muted small">Open it once to see its map here</span>}
@@ -829,6 +842,20 @@ export function Checklist({ steps, onToggle, onDoing }) {
         </li>
       ))}
     </ol>
+  )
+}
+
+// Without an account: where the work is, and the way to keep it.
+function LocalNote({ onSignIn }) {
+  return (
+    <>
+      Saved {HERE} only
+      {onSignIn && (
+        <div className="ws-signout">
+          <button onClick={onSignIn}>Sign up or log in</button>
+        </div>
+      )}
+    </>
   )
 }
 
