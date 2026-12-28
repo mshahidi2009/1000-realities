@@ -667,7 +667,8 @@ button.cls-chip { cursor: pointer; min-height: 0; }
 .workspace { position: fixed; inset: 0; z-index: 60; display: flex; background: #070a12; color: #dfe4ee; animation: group-in 0.18s ease-out both; }
 .workspace button { font: inherit; }
 .ws-side { width: 240px; flex: none; display: flex; flex-direction: column; gap: 2px; padding: 18px 12px; border-right: 1px solid #1f2638; background: #0a0e18; overflow-y: auto; }
-.ws-brand { font-weight: 750; letter-spacing: 0.01em; padding: 0 10px 12px; color: #e8ecf5; }
+.ws-brand { padding: 2px 10px 14px; font-weight: 700; }
+.ws-brand .brand { display: inline-block; }
 .ws-back { margin: 0 0 6px; padding: 9px 12px; border-radius: 9px; background: #6fcf97; border: 1px solid #6fcf97; color: #0b2416; font-weight: 650; text-align: left; }
 .ws-head { font-size: 11px; font-weight: 750; letter-spacing: 0.1em; text-transform: uppercase; color: #6f7890; padding: 0 12px; margin: 18px 0 6px; }
 .ws-item { display: flex; align-items: center; gap: 9px; width: 100%; text-align: left; padding: 8px 12px; border-radius: 8px; border: 1px solid transparent; background: none; color: #aab3c5; }
@@ -919,6 +920,8 @@ button.cls-chip { cursor: pointer; min-height: 0; }
 .save-btns { display: flex; flex-wrap: wrap; gap: 8px; width: 100%; }
 .save-bar.error .save-what { color: #ff8a95; }
 .save-btns.inline { width: auto; }
+.save-what.one-line { flex: 1 1 140px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.story + .read-as { margin-top: 10px; padding: 10px 12px; border-radius: 10px; border: 1px solid #2a3550; background: #0f1524; }
 .save-bar button.save-signout { background: none; border-color: transparent; color: #9aa5bd; font-weight: 500; padding: 8px 6px; }
 .save-bar button.save-signout:hover { color: #e8ecf5; }
 .save-bar button.danger { background: #2a1218; border-color: #6b2632; color: #ffb3bb; }
@@ -943,3 +946,26 @@ button.cls-chip { cursor: pointer; min-height: 0; }
 .lens-read p span::after { content: ' · '; }
 .lens-read b { font-weight: 600; }
 .lens-read i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; }
+
+/* ---------- editing in the workspace ---------- */
+.ws-card-top { position: relative; }
+.ws-menu { position: relative; margin-left: auto; }
+.ws-card-top > .muted.small + .ws-menu, .ws-card-top > .ws-health + .ws-menu { margin-left: 4px; }
+.ws-menu-btn { background: none; border: 1px solid transparent; color: #9aa5bd; font-size: 18px; line-height: 1; padding: 2px 8px; border-radius: 8px; cursor: pointer; min-width: 32px; min-height: 28px; }
+.ws-menu-btn:hover, .ws-menu-btn[aria-expanded='true'] { color: #e8ecf5; border-color: #2c3550; background: #121828; }
+.ws-menu-list { position: absolute; right: 0; top: calc(100% + 4px); z-index: 20; min-width: 220px; display: grid; padding: 6px; border-radius: 10px; background: #121828; border: 1px solid #2c3550; box-shadow: 0 10px 30px #0008; }
+.ws-menu-list button { text-align: left; background: none; border: 0; color: #e8ecf5; padding: 9px 10px; border-radius: 7px; font-size: 13.5px; cursor: pointer; }
+.ws-menu-list button:hover { background: #1b2336; }
+.ws-menu-list button.danger { color: #ff9aa5; }
+.ws-inline-name { width: 100%; resize: none; font: inherit; font-size: 17px; font-weight: 700; color: #fff; background: #0b0f1a; border: 1px solid #6fcf97; border-radius: 8px; padding: 6px 8px; margin: 6px 0; }
+.ws-confirm { margin: 8px 0; padding: 10px 12px; border-radius: 10px; background: #2a121866; border: 1px solid #6b2632; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.ws-confirm p { margin: 0; width: 100%; font-size: 13px; color: #ffc9cf; }
+.ws-confirm button { padding: 6px 12px; border-radius: 8px; font-weight: 600; font-size: 13px; background: #121828; border: 1px solid #2c3550; color: #e8ecf5; }
+.ws-confirm button.danger { background: #3a141c; border-color: #8a2f3d; color: #ffb3bb; }
+.ws-note-text { margin: 4px 0 8px; padding: 6px 10px; border-left: 3px solid #6fcf97; color: #cfd6e4; white-space: pre-wrap; }
+.ws-note-edit, .ws-move { display: grid; gap: 6px; margin: 6px 0 8px; justify-items: start; }
+.ws-move select { width: 100%; }
+.ws-undo { position: fixed; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 60; display: flex; gap: 14px; align-items: center; padding: 10px 14px 10px 18px; border-radius: 12px; background: #1b2336; border: 1px solid #2c3550; box-shadow: 0 10px 30px #0009; font-size: 13.5px; max-width: calc(100vw - 32px); }
+.ws-undo span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws-undo button { background: none; border: 0; color: #6fcf97; font-weight: 700; cursor: pointer; padding: 4px 6px; }
+.link.danger { color: #ff9aa5; }

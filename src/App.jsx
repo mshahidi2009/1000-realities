@@ -37,7 +37,7 @@ import {
 } from './engine.js'
 import AccountPanel from './AccountPanel.jsx'
 import { signOutAndClear } from './auth.js'
-import { accountsAvailable, createEnvironment, getEnvironment, listEnvironments, updateEnvironment, cleanName } from './cloud.js'
+import { accountsAvailable, createEnvironment, deleteEnvironment, getEnvironment, listEnvironments, updateEnvironment, cleanName } from './cloud.js'
 import { readStory, cleanReading, storyKey, STORY_MAX } from './reader.js'
 import { hasAiConsent, setAiConsent } from './consent.js'
 import { HERE, isNative, site } from './native.js'
@@ -492,6 +492,27 @@ export default function App({ user, onSignIn }) {
         setAccountNotice('')
       })
       .catch(() => setAccountNotice("Couldn't save it to your account. Try again."))
+  // Editing environments from the workspace. The one on the map is changed here too.
+  const renameEnv = (id, name) => {
+    const n = cleanName(name)
+    if (!user) {
+      setScenario((sc) => ({ ...sc, name: n }))
+      return Promise.resolve()
+    }
+    if (id === env?.id) setEnv((e) => ({ ...e, name: n }))
+    return updateEnvironment(id, { name: n })
+  }
+  const duplicateEnv = async (id) => {
+    const src = id === env?.id ? { name: env.name, settings: snapshot, saved: savedItems } : await getEnvironment(id)
+    return createEnvironment({ name: `Copy of ${src.name}`.slice(0, 120), settings: src.settings, saved: src.saved ?? [] })
+  }
+  const removeEnv = (id) => {
+    if (id === env?.id) {
+      setEnv(null)
+      setSync('idle')
+    }
+    return deleteEnvironment(id)
+  }
   const startBlankEnv = () => {
     const blank = { vars: defaultVars(), forks: {}, seed: 1, zMode: 'fulfil', horizon: HORIZON.def, view: 'strands', question: 'auto', scenario: defaultScenario() }
     createEnvironment({ name: 'New environment', settings: blank, saved: [] })
@@ -2238,6 +2259,10 @@ export default function App({ user, onSignIn }) {
           }}
           onOpenItem={openFromWorkspace}
           onUpdateItem={updateItem}
+          onSetSaved={setSavedItems}
+          onRenameEnv={renameEnv}
+          onDuplicateEnv={duplicateEnv}
+          onDeleteEnv={removeEnv}
           onNewEnv={() => {
             setShowWorkspace(false)
             startBlankEnv()
@@ -2939,6 +2964,7 @@ function VariablesPanel({ guest, weights, view, onView, values, onChange, groups
             }}
           />
           <StoryReader scenario={scenario} onScenario={onScenario} horizon={horizon} onHorizon={onHorizon} onMilestones={onMilestones} view={view} onView={onView} />
+          {scenario.composite?.groups && <ReadAs scenario={scenario} onScenario={onScenario} />}
           <div className="sc-actions">
             <button className={editWords ? 'chip on' : 'chip'} onClick={() => setEditWords((x) => !x)}>
               {editWords ? '✓ Done editing words' : '✎ Use my own words'}
@@ -2952,7 +2978,7 @@ function VariablesPanel({ guest, weights, view, onView, values, onChange, groups
           {editWords && <small className="note">Rename any variable, its slider ends, or any event so they describe your situation.</small>}
           <Directions scenario={scenario} onScenario={onScenario} />
           <Adversity scenario={scenario} onScenario={onScenario} />
-          {scenario.composite?.groups ? <ReadAs scenario={scenario} onScenario={onScenario} /> : <>
+          {scenario.composite?.groups ? null : <>
           <small className="sc-sub">What kind of decision is it?</small>
           <div className="pills sc-types" role="group" aria-label="Scenario type">
             {SCENARIO_TYPES.map((t) => (
@@ -3338,7 +3364,7 @@ function SaveBar({ save, scenario }) {
   const label = state === 'saving' ? 'Saving…' : state === 'error' ? "Couldn't save. Check your connection." : `✓ Saved to “${envName}”`
   return (
     <div className={state === 'error' ? 'save-bar error' : 'save-bar'}>
-      <span className="save-what">{label}</span>
+      <span className="save-what one-line" title={label}>{label}</span>
       <div className="save-btns inline">
         <button className={state === 'error' ? 'primary' : ''} onClick={go} disabled={state === 'saving'}>
           {state === 'error' ? 'Try again' : flash ? '✓ Saved' : 'Save now'}
